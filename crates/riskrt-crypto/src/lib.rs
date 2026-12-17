@@ -11,7 +11,11 @@ mod model;
 mod review;
 
 pub mod approval;
+pub mod codec;
+pub mod event;
+pub mod journal;
 pub mod registry;
+pub mod replay;
 pub mod reservation;
 
 pub use model::*;

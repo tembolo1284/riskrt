@@ -109,7 +109,7 @@ impl From<Reject> for RegistryError {
 /// The registry is intentionally not internally synchronized.
 /// A future service should assign ownership to a dedicated
 /// risk-control component.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ApprovalRegistry {
     portfolio_id: String,
 
