@@ -10,5 +10,9 @@ mod math;
 mod model;
 mod review;
 
+pub mod approval;
+pub mod registry;
+pub mod reservation;
+
 pub use model::*;
 pub use review::assess_spot;
