@@ -1,23 +1,16 @@
 //! Offline integration between riskrt and Pauli.
 //!
-//! The adapter translates an immutable Pauli spot intent into
+//! The adapter translates immutable Pauli order intents into
 //! riskrt's normalized risk representation.
 //!
-//! A Pauli RiskApproval is constructed only after the exact
-//! intent passes the configured risk assessment.
+//! Both stateless and stateful offline integration paths
+//! are available.
 //!
-//! IMPORTANT:
-//!
-//! This is an offline integration contract. It does not provide:
-//!
-//! - Authentication.
-//! - Durable approval issuance.
-//! - Balance reservations.
-//! - Approval consumption or replay protection.
-//! - Multi-leg execution authorization.
-//! - Live order submission.
+//! Neither path provides authenticated live execution authority.
 
 #![forbid(unsafe_code)]
+
+pub mod stateful;
 
 use std::error::Error;
 use std::fmt;
@@ -28,16 +21,13 @@ use pauli_intent::IntentError;
 use pauli_intent::approval::RiskApproval;
 use pauli_intent::intent::OrderIntent;
 
+use riskrt_crypto::approval::MAX_APPROVAL_LIFETIME_SECONDS;
+
 use riskrt_crypto::{
     Assessment, Asset, Policy, Reject, Side, Snapshot, SpotOrder, Units, assess_spot,
 };
 
-const MAX_APPROVAL_TTL_SECONDS: u64 = 300;
-
 /// Explicit classification supplied by the offline orchestrator.
-///
-/// A multi-leg proposal must never pass through the standalone
-/// spot approval path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewPurpose {
     StandaloneSpot,
@@ -46,9 +36,8 @@ pub enum ReviewPurpose {
 
 /// Trusted offline review context.
 ///
-/// These identifiers must come from the orchestrator's independently
-/// established review context, not merely be echoed from an
-/// untrusted incoming order request.
+/// Proposal and leg identifiers must be established independently
+/// by the orchestrator.
 #[derive(Debug, Clone, Copy)]
 pub struct ReviewContext<'a> {
     pub purpose: ReviewPurpose,
@@ -57,14 +46,13 @@ pub struct ReviewContext<'a> {
 
     pub leg_id: &'a str,
 
-    /// Exclusive proposal validity deadline, in Unix seconds.
+    /// Exclusive proposal validity deadline in Unix seconds.
     pub valid_until: u64,
 
     /// Maximum requested approval lifetime.
     pub approval_ttl_seconds: u64,
 }
 
-/// Integration-level rejection reasons.
 #[derive(Debug)]
 pub enum ReviewError {
     UnsupportedPurpose,
@@ -137,11 +125,7 @@ impl From<IntentError> for ReviewError {
     }
 }
 
-/// Combined risk assessment and exact-intent approval.
-///
-/// The approval is suitable only for offline integration tests
-/// until a trusted service boundary and approval lifecycle
-/// have been implemented.
+/// Stateless offline assessment and approval.
 #[derive(Debug, Clone)]
 pub struct OfflineApproval {
     assessment: Assessment,
@@ -162,7 +146,6 @@ impl OfflineApproval {
     }
 }
 
-/// Resolve only explicitly supported spot products.
 fn resolve_asset(product: &str) -> Result<Asset, ReviewError> {
     match product {
         "BTC-USD" => Ok(Asset::Btc),
@@ -173,11 +156,44 @@ fn resolve_asset(product: &str) -> Result<Asset, ReviewError> {
     }
 }
 
-/// Normalize a Pauli intent without recreating its economic fields
-/// from unrelated caller-supplied values.
+/// Validate the review context shared by both integration paths.
 ///
-/// Quantity, price, units, portfolio and side are extracted directly
-/// from the immutable intent that will later be fingerprint-bound.
+/// Returns the earlier of the requested approval expiry and
+/// the proposal validity deadline.
+pub(crate) fn validate_review_context(
+    context: ReviewContext<'_>,
+    intent: &OrderIntent,
+    now: u64,
+) -> Result<u64, ReviewError> {
+    if context.purpose != ReviewPurpose::StandaloneSpot {
+        return Err(ReviewError::UnsupportedPurpose);
+    }
+
+    if context.proposal_id != intent.identity().proposal_id().as_str()
+        || context.leg_id != intent.identity().leg_id().as_str()
+    {
+        return Err(ReviewError::WrongIntentIdentity);
+    }
+
+    if now >= context.valid_until {
+        return Err(ReviewError::ExpiredProposal);
+    }
+
+    if context.approval_ttl_seconds == 0
+        || context.approval_ttl_seconds > MAX_APPROVAL_LIFETIME_SECONDS
+    {
+        return Err(ReviewError::InvalidApprovalLifetime);
+    }
+
+    let requested_expiry = now
+        .checked_add(context.approval_ttl_seconds)
+        .ok_or(ReviewError::ArithmeticOverflow)?;
+
+    Ok(requested_expiry.min(context.valid_until))
+}
+
+/// Normalize economic fields directly from the immutable
+/// Pauli order intent.
 pub fn normalize_intent(intent: &OrderIntent) -> Result<SpotOrder, ReviewError> {
     if intent.destination() != "coinbase-spot" {
         return Err(ReviewError::UnsupportedDestination);
@@ -233,16 +249,10 @@ pub fn normalize_intent(intent: &OrderIntent) -> Result<SpotOrder, ReviewError> 
     })
 }
 
-/// Review a standalone Pauli spot intent and construct an
-/// exact-fingerprint offline approval.
+/// Original stateless offline approval path.
 ///
-/// The approval expires at the earliest of:
-///
-/// - The requested approval lifetime.
-/// - The proposal validity deadline.
-/// - The risk assessment evidence deadline.
-///
-/// No approval is constructed for rejected orders.
+/// This remains available for contract testing, but does not
+/// provide reservation or single-use consumption enforcement.
 pub fn review_offline(
     policy: &Policy,
     snapshot: &Snapshot,
@@ -251,73 +261,21 @@ pub fn review_offline(
     approval_id: ClientOrderId,
     now: u64,
 ) -> Result<OfflineApproval, ReviewError> {
-    // ------------------------------------------------------------
-    // 1. Reject unsupported proposal classifications.
-    // ------------------------------------------------------------
-
-    if context.purpose != ReviewPurpose::StandaloneSpot {
-        return Err(ReviewError::UnsupportedPurpose);
-    }
-
-    // ------------------------------------------------------------
-    // 2. Bind the independently established review context.
-    // ------------------------------------------------------------
-
-    if context.proposal_id != intent.identity().proposal_id().as_str()
-        || context.leg_id != intent.identity().leg_id().as_str()
-    {
-        return Err(ReviewError::WrongIntentIdentity);
-    }
-
-    if now >= context.valid_until {
-        return Err(ReviewError::ExpiredProposal);
-    }
-
-    // ------------------------------------------------------------
-    // 3. Validate the requested approval lifetime.
-    // ------------------------------------------------------------
-
-    if context.approval_ttl_seconds == 0 || context.approval_ttl_seconds > MAX_APPROVAL_TTL_SECONDS
-    {
-        return Err(ReviewError::InvalidApprovalLifetime);
-    }
-
-    let requested_expiry = now
-        .checked_add(context.approval_ttl_seconds)
-        .ok_or(ReviewError::ArithmeticOverflow)?;
-
-    // ------------------------------------------------------------
-    // 4. Normalize the exact Pauli order intent.
-    // ------------------------------------------------------------
+    let requested_expiry = validate_review_context(context, intent, now)?;
 
     let normalized = normalize_intent(intent)?;
 
-    // ------------------------------------------------------------
-    // 5. Obtain riskrt's independent assessment.
-    // ------------------------------------------------------------
-
     let assessment = assess_spot(policy, snapshot, &normalized, now)?;
 
-    // ------------------------------------------------------------
-    // 6. Enforce the earliest validity deadline.
-    // ------------------------------------------------------------
-
-    let expires_at = requested_expiry
-        .min(context.valid_until)
-        .min(assessment.valid_until);
+    let expires_at = requested_expiry.min(assessment.valid_until);
 
     if expires_at <= now {
         return Err(ReviewError::InvalidApprovalLifetime);
     }
 
-    // ------------------------------------------------------------
-    // 7. Bind approval to the original immutable Pauli intent.
-    // ------------------------------------------------------------
-
     let approval =
         RiskApproval::from_trusted_service(approval_id, intent.fingerprint(), now, expires_at)?;
 
-    // Verify the constructed approval matches the exact intent.
     approval.validate(intent, now)?;
 
     Ok(OfflineApproval {
