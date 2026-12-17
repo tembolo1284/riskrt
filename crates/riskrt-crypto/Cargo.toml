@@ -1,0 +1,9 @@
+[package]
+name = "riskrt-crypto"
+description = "Deterministic offline spot pre-trade risk checks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]

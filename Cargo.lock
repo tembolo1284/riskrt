@@ -1138,6 +1138,10 @@ name = "riskrt-core"
 version = "0.1.0"
 
 [[package]]
+name = "riskrt-crypto"
+version = "0.1.0"
+
+[[package]]
 name = "riskrt-curves"
 version = "0.1.0"
 dependencies = [

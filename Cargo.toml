@@ -13,6 +13,7 @@ members = [
     "crates/riskrt-cli",
     "crates/riskrt-proto",
     "crates/riskrt-grpc",
+    "crates/riskrt-crypto",
     # append as they land: scenario
 ]
 

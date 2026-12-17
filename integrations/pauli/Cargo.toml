@@ -1,0 +1,30 @@
+[package]
+name = "riskrt-pauli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+description = "Offline riskrt and Pauli integration adapter"
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+riskrt-crypto = {
+    path = "../../crates/riskrt-crypto"
+}
+
+pauli-core = {
+    path = "../../../pauli/crates/pauli-core"
+}
+
+pauli-intent = {
+    path = "../../../pauli/crates/pauli-intent"
+}
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
