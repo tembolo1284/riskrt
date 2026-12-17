@@ -22,27 +22,14 @@
 use std::error::Error;
 use std::fmt;
 
-use pauli_core::{
-    ClientOrderId,
-    OrderKind,
-    Side as PauliSide,
-    TimeInForce,
-};
+use pauli_core::{ClientOrderId, OrderKind, Side as PauliSide, TimeInForce};
 
 use pauli_intent::IntentError;
 use pauli_intent::approval::RiskApproval;
 use pauli_intent::intent::OrderIntent;
 
 use riskrt_crypto::{
-    Asset,
-    Assessment,
-    Policy,
-    Reject,
-    Side,
-    Snapshot,
-    SpotOrder,
-    Units,
-    assess_spot,
+    Assessment, Asset, Policy, Reject, Side, Snapshot, SpotOrder, Units, assess_spot,
 };
 
 const MAX_APPROVAL_TTL_SECONDS: u64 = 300;
@@ -96,42 +83,26 @@ impl fmt::Display for ReviewError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnsupportedPurpose => {
-                f.write_str(
-                    "standalone spot review does not support multi-leg proposals",
-                )
+                f.write_str("standalone spot review does not support multi-leg proposals")
             }
 
             Self::UnsupportedInstruction => {
-                f.write_str(
-                    "only post-only GTC limit orders are supported",
-                )
+                f.write_str("only post-only GTC limit orders are supported")
             }
 
-            Self::UnsupportedProduct => {
-                f.write_str("unsupported USD spot product")
-            }
+            Self::UnsupportedProduct => f.write_str("unsupported USD spot product"),
 
-            Self::UnsupportedDestination => {
-                f.write_str("unsupported execution destination")
-            }
+            Self::UnsupportedDestination => f.write_str("unsupported execution destination"),
 
             Self::WrongIntentIdentity => {
-                f.write_str(
-                    "intent does not match the expected proposal and leg",
-                )
+                f.write_str("intent does not match the expected proposal and leg")
             }
 
-            Self::ExpiredProposal => {
-                f.write_str("proposal validity has expired")
-            }
+            Self::ExpiredProposal => f.write_str("proposal validity has expired"),
 
-            Self::InvalidApprovalLifetime => {
-                f.write_str("invalid requested approval lifetime")
-            }
+            Self::InvalidApprovalLifetime => f.write_str("invalid requested approval lifetime"),
 
-            Self::ArithmeticOverflow => {
-                f.write_str("approval timestamp arithmetic overflow")
-            }
+            Self::ArithmeticOverflow => f.write_str("approval timestamp arithmetic overflow"),
 
             Self::RiskRejected(reason) => {
                 write!(f, "risk assessment rejected: {reason}")
@@ -207,9 +178,7 @@ fn resolve_asset(product: &str) -> Result<Asset, ReviewError> {
 ///
 /// Quantity, price, units, portfolio and side are extracted directly
 /// from the immutable intent that will later be fingerprint-bound.
-pub fn normalize_intent(
-    intent: &OrderIntent,
-) -> Result<SpotOrder, ReviewError> {
+pub fn normalize_intent(intent: &OrderIntent) -> Result<SpotOrder, ReviewError> {
     if intent.destination() != "coinbase-spot" {
         return Err(ReviewError::UnsupportedDestination);
     }
@@ -233,15 +202,11 @@ pub fn normalize_intent(
         }
     };
 
-    let asset = resolve_asset(
-        instrument.destination_symbol(),
-    )?;
+    let asset = resolve_asset(instrument.destination_symbol())?;
 
-    let quantity_increment =
-        instrument.quantity_increment();
+    let quantity_increment = instrument.quantity_increment();
 
-    let price_increment =
-        instrument.price_increment();
+    let price_increment = instrument.price_increment();
 
     let units = Units {
         quantity_atoms: quantity_increment.atoms(),
@@ -256,10 +221,7 @@ pub fn normalize_intent(
     };
 
     Ok(SpotOrder {
-        portfolio_id: intent
-            .identity()
-            .portfolio_id()
-            .to_owned(),
+        portfolio_id: intent.identity().portfolio_id().to_owned(),
 
         asset,
         side,
@@ -301,10 +263,8 @@ pub fn review_offline(
     // 2. Bind the independently established review context.
     // ------------------------------------------------------------
 
-    if context.proposal_id
-        != intent.identity().proposal_id().as_str()
-        || context.leg_id
-            != intent.identity().leg_id().as_str()
+    if context.proposal_id != intent.identity().proposal_id().as_str()
+        || context.leg_id != intent.identity().leg_id().as_str()
     {
         return Err(ReviewError::WrongIntentIdentity);
     }
@@ -317,9 +277,7 @@ pub fn review_offline(
     // 3. Validate the requested approval lifetime.
     // ------------------------------------------------------------
 
-    if context.approval_ttl_seconds == 0
-        || context.approval_ttl_seconds
-            > MAX_APPROVAL_TTL_SECONDS
+    if context.approval_ttl_seconds == 0 || context.approval_ttl_seconds > MAX_APPROVAL_TTL_SECONDS
     {
         return Err(ReviewError::InvalidApprovalLifetime);
     }
@@ -338,12 +296,7 @@ pub fn review_offline(
     // 5. Obtain riskrt's independent assessment.
     // ------------------------------------------------------------
 
-    let assessment = assess_spot(
-        policy,
-        snapshot,
-        &normalized,
-        now,
-    )?;
+    let assessment = assess_spot(policy, snapshot, &normalized, now)?;
 
     // ------------------------------------------------------------
     // 6. Enforce the earliest validity deadline.
@@ -361,12 +314,8 @@ pub fn review_offline(
     // 7. Bind approval to the original immutable Pauli intent.
     // ------------------------------------------------------------
 
-    let approval = RiskApproval::from_trusted_service(
-        approval_id,
-        intent.fingerprint(),
-        now,
-        expires_at,
-    )?;
+    let approval =
+        RiskApproval::from_trusted_service(approval_id, intent.fingerprint(), now, expires_at)?;
 
     // Verify the constructed approval matches the exact intent.
     approval.validate(intent, now)?;
