@@ -1,24 +1,19 @@
 //! Durable append-only crypto risk journal.
 //!
 //! File format:
-//!
-//! - Eight-byte journal magic.
-//! - Repeated length-prefixed record payloads.
+//! - Eight-byte magic.
+//! - Length-prefixed record payloads.
 //! - CRC32 checksum per payload.
 //!
 //! Append success requires sync_all success.
-//!
-//! Recovery rejects incomplete trailing frames rather than
-//! silently truncating potentially important execution events.
+//! Incomplete trailing frames are rejected.
 //!
 //! Exclusive single-writer ownership must be established
-//! externally. This module does not implement OS file locking.
-
-use std::fs::{File, OpenOptions};
-
-use std::io::{self, Read, Write};
+//! externally.
 
 use std::fmt;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::Path;
 
 use crate::codec::{CodecError, MAX_PAYLOAD_BYTES, decode_record, encode_record};
@@ -30,25 +25,18 @@ pub const JOURNAL_MAGIC: &[u8; 8] = b"RRTJ0001";
 #[derive(Debug)]
 pub enum JournalError {
     Io(io::Error),
-
     Codec(CodecError),
-
     BadMagic,
-
     BadChecksum,
-
     InvalidLength,
-
     TruncatedFrame,
 
     SequenceMismatch { expected: u64, actual: u64 },
 
     ArithmeticOverflow,
-
     ExternalModification,
-
     NotReady,
-
+    ReadOnly,
     Poisoned,
 }
 
@@ -72,9 +60,7 @@ impl std::error::Error for JournalError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
-
             Self::Codec(error) => Some(error),
-
             _ => None,
         }
     }
@@ -92,10 +78,9 @@ impl From<CodecError> for JournalError {
     }
 }
 
-/// Standard CRC32 using the reflected IEEE polynomial.
+/// Standard reflected IEEE CRC32.
 ///
-/// This is a corruption detection mechanism, not
-/// cryptographic authentication.
+/// Detects accidental corruption, not malicious tampering.
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0_u32;
 
@@ -124,8 +109,6 @@ fn read_exact_frame(file: &mut File, bytes: &mut [u8]) -> Result<(), JournalErro
     }
 }
 
-/// Synchronize the directory entry on Unix systems after
-/// creating a new journal.
 #[cfg(unix)]
 fn sync_parent(path: &Path) -> Result<(), JournalError> {
     let parent = path
@@ -138,17 +121,13 @@ fn sync_parent(path: &Path) -> Result<(), JournalError> {
     Ok(())
 }
 
-/// Non-Unix directory-entry durability requires
-/// platform-specific implementation.
+/// Directory-entry durability requires additional
+/// platform-specific work on non-Unix systems.
 #[cfg(not(unix))]
 fn sync_parent(_path: &Path) -> Result<(), JournalError> {
     Ok(())
 }
 
-/// Internal low-level journal.
-///
-/// The higher-level replay module coordinates validation,
-/// append and publication of registry state.
 #[derive(Debug)]
 pub(crate) struct Journal {
     file: File,
@@ -159,11 +138,12 @@ pub(crate) struct Journal {
 
     ready: bool,
 
+    writable: bool,
+
     poisoned: bool,
 }
 
 impl Journal {
-    /// Create a new file without overwriting an existing journal.
     pub(crate) fn create(path: &Path) -> Result<Self, JournalError> {
         let mut file = OpenOptions::new()
             .read(true)
@@ -186,16 +166,22 @@ impl Journal {
 
             ready: true,
 
+            writable: true,
+
             poisoned: false,
         })
     }
 
-    /// Open an existing journal for sequential replay.
-    ///
-    /// Appending remains disabled until the full journal
-    /// has been successfully read.
     pub(crate) fn open(path: &Path) -> Result<Self, JournalError> {
-        let mut file = OpenOptions::new().read(true).append(true).open(path)?;
+        Self::open_existing(path, true)
+    }
+
+    pub(crate) fn open_read_only(path: &Path) -> Result<Self, JournalError> {
+        Self::open_existing(path, false)
+    }
+
+    fn open_existing(path: &Path, writable: bool) -> Result<Self, JournalError> {
+        let mut file = OpenOptions::new().read(true).append(writable).open(path)?;
 
         let mut magic = [0_u8; 8];
 
@@ -214,6 +200,8 @@ impl Journal {
 
             ready: false,
 
+            writable,
+
             poisoned: false,
         })
     }
@@ -226,9 +214,6 @@ impl Journal {
         self.poisoned
     }
 
-    /// Read the next complete frame.
-    ///
-    /// None indicates clean end-of-file.
     pub(crate) fn read_next(&mut self) -> Result<Option<RiskRecord>, JournalError> {
         if self.poisoned {
             return Err(JournalError::Poisoned);
@@ -239,9 +224,6 @@ impl Journal {
         }
 
         let mut length_bytes = [0_u8; 4];
-
-        // A clean EOF before any part of a frame is valid.
-        // EOF after a frame has begun is not valid.
 
         let first = self.file.read(&mut length_bytes[..1])?;
 
@@ -257,9 +239,8 @@ impl Journal {
 
         read_exact_frame(&mut self.file, &mut length_bytes[1..])?;
 
-        let length = u32::from_le_bytes(length_bytes);
-
-        let length = usize::try_from(length).map_err(|_| JournalError::InvalidLength)?;
+        let length = usize::try_from(u32::from_le_bytes(length_bytes))
+            .map_err(|_| JournalError::InvalidLength)?;
 
         if length == 0 || length > MAX_PAYLOAD_BYTES {
             return Err(JournalError::InvalidLength);
@@ -284,6 +265,7 @@ impl Journal {
         if record.sequence != self.next_sequence {
             return Err(JournalError::SequenceMismatch {
                 expected: self.next_sequence,
+
                 actual: record.sequence,
             });
         }
@@ -305,13 +287,30 @@ impl Journal {
         Ok(Some(record))
     }
 
-    /// Append a record and synchronize it to storage.
-    ///
-    /// An I/O failure during append poisons the journal.
-    /// The caller must stop mutating state and perform recovery.
     pub(crate) fn append(&mut self, event: RiskEvent) -> Result<u64, JournalError> {
+        self.append_with(event, |file, frame| {
+            file.write_all(frame)?;
+
+            file.sync_all()?;
+
+            Ok(())
+        })
+    }
+
+    /// Shared append implementation.
+    ///
+    /// The production path writes and synchronizes the
+    /// complete frame. Unit tests can inject failures.
+    fn append_with<F>(&mut self, event: RiskEvent, write_frame: F) -> Result<u64, JournalError>
+    where
+        F: FnOnce(&mut File, &[u8]) -> io::Result<()>,
+    {
         if self.poisoned {
             return Err(JournalError::Poisoned);
+        }
+
+        if !self.writable {
+            return Err(JournalError::ReadOnly);
         }
 
         if !self.ready {
@@ -350,9 +349,7 @@ impl Journal {
                 return Err(JournalError::ExternalModification);
             }
 
-            self.file.write_all(&frame)?;
-
-            self.file.sync_all()?;
+            write_frame(&mut self.file, &frame)?;
 
             Ok(())
         })();
@@ -375,6 +372,56 @@ impl Journal {
 mod tests {
     use super::*;
 
+    use std::fs;
+    use std::path::PathBuf;
+
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            loop {
+                let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+
+                let directory = std::env::temp_dir()
+                    .join(format!("riskrt-journal-unit-{}-{id}", std::process::id(),));
+
+                match fs::create_dir(&directory) {
+                    Ok(()) => return Self(directory),
+
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                        continue;
+                    }
+
+                    Err(error) => {
+                        panic!("could not create directory: {error}");
+                    }
+                }
+            }
+        }
+
+        fn path(&self) -> PathBuf {
+            self.0.join("test.riskj")
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn genesis() -> RiskEvent {
+        RiskEvent::Opened {
+            portfolio_id: "test-portfolio".to_owned(),
+
+            capacity: 32,
+        }
+    }
+
     #[test]
     fn crc32_matches_standard_reference() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
@@ -383,5 +430,84 @@ mod tests {
     #[test]
     fn crc32_empty_payload() {
         assert_eq!(crc32(b""), 0);
+    }
+
+    #[test]
+    fn partial_write_failure_poisons_journal() {
+        let scratch = Scratch::new();
+
+        let path = scratch.path();
+
+        let mut journal = Journal::create(&path).unwrap();
+
+        let result = journal.append_with(genesis(), |file, frame| {
+            file.write_all(&frame[..2])?;
+
+            Err(io::Error::other("injected partial write failure"))
+        });
+
+        assert!(matches!(result, Err(JournalError::Io(_))));
+
+        assert!(journal.is_poisoned());
+
+        assert_eq!(journal.last_sequence(), 0);
+
+        assert!(matches!(
+            journal.append(genesis()),
+            Err(JournalError::Poisoned)
+        ));
+
+        drop(journal);
+
+        let mut recovered = Journal::open_read_only(&path).unwrap();
+
+        assert!(matches!(
+            recovered.read_next(),
+            Err(JournalError::TruncatedFrame)
+        ));
+    }
+
+    #[test]
+    fn simulated_sync_failure_poisons_journal() {
+        let scratch = Scratch::new();
+
+        let path = scratch.path();
+
+        let mut journal = Journal::create(&path).unwrap();
+
+        let result = journal.append_with(genesis(), |file, frame| {
+            file.write_all(frame)?;
+
+            // Simulate failure after writing the full
+            // frame but before successful sync.
+            Err(io::Error::other("injected synchronization failure"))
+        });
+
+        assert!(matches!(result, Err(JournalError::Io(_))));
+
+        assert!(journal.is_poisoned());
+
+        assert_eq!(journal.last_sequence(), 0);
+
+        assert!(matches!(
+            journal.append(genesis()),
+            Err(JournalError::Poisoned)
+        ));
+
+        drop(journal);
+
+        // In this controlled test the full frame remains
+        // readable. An actual power failure could produce
+        // a different result.
+
+        let mut recovered = Journal::open_read_only(&path).unwrap();
+
+        let record = recovered.read_next().unwrap().unwrap();
+
+        assert_eq!(record.sequence, 1);
+
+        assert_eq!(record.event, genesis());
+
+        assert!(recovered.read_next().unwrap().is_none());
     }
 }

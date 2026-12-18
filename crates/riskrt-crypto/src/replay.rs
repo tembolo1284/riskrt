@@ -1,14 +1,10 @@
-//! Journaled approval registry and deterministic restart replay.
+//! Journaled risk approval registry and deterministic replay.
 //!
-//! State transitions follow:
-//!
+//! Mutation order:
 //! validate candidate -> append -> sync -> publish.
 //!
-//! The initial implementation clones the bounded registry
-//! before each proposed transition.
-//!
-//! This favors correctness and recoverability over
-//! high-throughput performance.
+//! Read-only inspection uses the same replay validation
+//! without opening the journal for append.
 
 use std::fmt;
 use std::path::Path;
@@ -68,12 +64,56 @@ impl From<EventError> for ReplayError {
     }
 }
 
-/// Durable single-owner registry.
+fn replay_registry(journal: &mut Journal) -> Result<ApprovalRegistry, ReplayError> {
+    let first = journal.read_next()?.ok_or(ReplayError::MissingGenesis)?;
+
+    let mut registry = first.event.open_registry()?;
+
+    while let Some(record) = journal.read_next()? {
+        record.event.apply(&mut registry)?;
+    }
+
+    Ok(registry)
+}
+
+/// Read-only reconstruction of a risk journal.
 ///
-/// External consumers receive read-only access to registry
-/// state. Mutations must pass through commit.
+/// This is an inspection result, not a mutable execution
+/// authority.
+#[derive(Debug)]
+pub struct JournalInspection {
+    registry: ApprovalRegistry,
+
+    last_sequence: u64,
+}
+
+impl JournalInspection {
+    pub fn registry(&self) -> &ApprovalRegistry {
+        &self.registry
+    }
+
+    pub const fn last_sequence(&self) -> u64 {
+        self.last_sequence
+    }
+}
+
+/// Inspect a stopped or otherwise quiescent journal.
 ///
-/// One process must exclusively own the underlying journal.
+/// Concurrent inspection of an actively changing journal
+/// is not guaranteed to produce a consistent result.
+pub fn inspect_journal(path: impl AsRef<Path>) -> Result<JournalInspection, ReplayError> {
+    let mut journal = Journal::open_read_only(path.as_ref())?;
+
+    let registry = replay_registry(&mut journal)?;
+
+    Ok(JournalInspection {
+        registry,
+
+        last_sequence: journal.last_sequence(),
+    })
+}
+
+/// Durable single-owner approval registry.
 #[derive(Debug)]
 pub struct JournaledRegistry {
     registry: ApprovalRegistry,
@@ -82,9 +122,6 @@ pub struct JournaledRegistry {
 }
 
 impl JournaledRegistry {
-    /// Create a new journal and persist its genesis event.
-    ///
-    /// Existing journal files are never overwritten.
     pub fn create(
         path: impl AsRef<Path>,
         portfolio_id: impl Into<String>,
@@ -98,8 +135,6 @@ impl JournaledRegistry {
             capacity,
         };
 
-        // Validate the configuration before creating the file.
-
         let registry = genesis.open_registry()?;
 
         let mut journal = Journal::create(path.as_ref())?;
@@ -109,28 +144,19 @@ impl JournaledRegistry {
         Ok(Self { registry, journal })
     }
 
-    /// Recover the complete registry by replaying its journal.
-    ///
-    /// Invalid checksums, sequence gaps, incomplete frames
-    /// and invalid state transitions cause recovery failure.
+    /// Recover a complete registry from its durable journal.
     pub fn recover(path: impl AsRef<Path>) -> Result<Self, ReplayError> {
         let mut journal = Journal::open(path.as_ref())?;
 
-        let first = journal.read_next()?.ok_or(ReplayError::MissingGenesis)?;
-
-        let mut registry = first.event.open_registry()?;
-
-        while let Some(record) = journal.read_next()? {
-            record.event.apply(&mut registry)?;
-        }
+        let registry = replay_registry(&mut journal)?;
 
         Ok(Self { registry, journal })
     }
 
-    /// Read-only access to the latest published state.
+    /// Diagnostic access to published state.
     ///
-    /// Following a journal failure, this state is diagnostic
-    /// only until the journal has been recovered.
+    /// After an I/O failure, the journal must be recovered
+    /// before this state may support further decisions.
     pub fn registry(&self) -> &ApprovalRegistry {
         &self.registry
     }
@@ -143,16 +169,9 @@ impl JournaledRegistry {
         self.journal.is_poisoned()
     }
 
-    /// Commit a validated lifecycle event durably.
-    ///
-    /// The registry is cloned into a candidate state.
-    /// The event is applied to that candidate using existing
-    /// risk and lifecycle validation.
-    ///
-    /// The candidate is published only after the journal
-    /// append and synchronization succeed.
+    /// Validate, append, synchronize and publish one event.
     pub fn commit(&mut self, event: RiskEvent) -> Result<u64, ReplayError> {
-        if self.journal.is_poisoned() {
+        if self.is_poisoned() {
             return Err(JournalError::Poisoned.into());
         }
 

@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod durable;
 pub mod stateful;
 
 use std::error::Error;
