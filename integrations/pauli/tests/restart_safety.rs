@@ -5,37 +5,23 @@ use std::fmt::Debug;
 use std::fs;
 
 use fixtures::{
-    NOW, PORTFOLIO, TempJournal, approval_id, context,
-    filled_evidence, filled_snapshot, fixture, intent,
-    limits, reserve,
+    NOW, PORTFOLIO, TempJournal, approval_id, context, filled_evidence, filled_snapshot, fixture,
+    intent, limits, reserve,
 };
 
-use riskrt_crypto::approval::{
-    ApprovalState, TerminalOutcome,
-};
+use riskrt_crypto::approval::{ApprovalState, TerminalOutcome};
 
 use riskrt_crypto::event::EventError;
 
 use riskrt_crypto::registry::RegistryError;
 
-use riskrt_crypto::replay::{
-    ReplayError, inspect_journal,
-};
+use riskrt_crypto::replay::{ReplayError, inspect_journal};
 
-use riskrt_pauli::durable::{
-    DurableError, DurableReviewer,
-};
+use riskrt_pauli::durable::{DurableError, DurableReviewer};
 
-fn assert_registry_rejection<T: Debug>(
-    result: Result<T, DurableError>,
-    expected: RegistryError,
-) {
+fn assert_registry_rejection<T: Debug>(result: Result<T, DurableError>, expected: RegistryError) {
     match result.expect_err("operation must be rejected") {
-        DurableError::Persistence(
-            ReplayError::Event(
-                EventError::Registry(actual),
-            ),
-        ) => {
+        DurableError::Persistence(ReplayError::Event(EventError::Registry(actual))) => {
             assert_eq!(actual, expected);
         }
 
@@ -56,19 +42,9 @@ fn cancelled_approval_remains_a_duplicate_tombstone_after_restart() {
     let original = intent(1, 10_000);
 
     {
-        let mut reviewer =
-            DurableReviewer::create(&path, PORTFOLIO, 32)
-                .unwrap();
+        let mut reviewer = DurableReviewer::create(&path, PORTFOLIO, 32).unwrap();
 
-        reserve(
-            &mut reviewer,
-            &policy,
-            &snapshot,
-            &original,
-            1,
-            NOW,
-        )
-        .unwrap();
+        reserve(&mut reviewer, &policy, &snapshot, &original, 1, NOW).unwrap();
 
         let sequence = reviewer
             .cancel_unconsumed(&approval_id(1), NOW + 1)
@@ -79,17 +55,13 @@ fn cancelled_approval_remains_a_duplicate_tombstone_after_restart() {
 
     let before = fs::read(&path).unwrap();
 
-    let mut reviewer =
-        DurableReviewer::recover(&path, PORTFOLIO)
-            .unwrap();
+    let mut reviewer = DurableReviewer::recover(&path, PORTFOLIO).unwrap();
 
     assert!(!reviewer.registry().is_busy());
 
     assert_eq!(
         reviewer.registry().get("approval-1").unwrap().state(),
-        ApprovalState::CancelledBeforeConsume {
-            at: NOW + 1
-        }
+        ApprovalState::CancelledBeforeConsume { at: NOW + 1 }
     );
 
     let second = intent(2, 10_000);
@@ -142,19 +114,9 @@ fn consumed_approval_cannot_be_released_by_expiry_or_cancellation() {
     let expiry;
 
     {
-        let mut reviewer =
-            DurableReviewer::create(&path, PORTFOLIO, 32)
-                .unwrap();
+        let mut reviewer = DurableReviewer::create(&path, PORTFOLIO, 32).unwrap();
 
-        let reservation = reserve(
-            &mut reviewer,
-            &policy,
-            &snapshot,
-            &original,
-            1,
-            NOW,
-        )
-        .unwrap();
+        let reservation = reserve(&mut reviewer, &policy, &snapshot, &original, 1, NOW).unwrap();
 
         expiry = reservation.record.expires_at();
 
@@ -172,37 +134,22 @@ fn consumed_approval_cannot_be_released_by_expiry_or_cancellation() {
 
     let before = fs::read(&path).unwrap();
 
-    let mut reviewer =
-        DurableReviewer::recover(&path, PORTFOLIO)
-            .unwrap();
+    let mut reviewer = DurableReviewer::recover(&path, PORTFOLIO).unwrap();
 
     assert_registry_rejection(
-        reviewer.cancel_unconsumed(
-            &approval_id(1),
-            expiry,
-        ),
+        reviewer.cancel_unconsumed(&approval_id(1), expiry),
         RegistryError::InvalidTransition,
     );
 
     assert_registry_rejection(
-        reviewer.expire_unconsumed(
-            &approval_id(1),
-            expiry,
-        ),
+        reviewer.expire_unconsumed(&approval_id(1), expiry),
         RegistryError::InvalidTransition,
     );
 
     let second = intent(2, 10_000);
 
     assert_registry_rejection(
-        reserve(
-            &mut reviewer,
-            &policy,
-            &snapshot,
-            &second,
-            2,
-            expiry,
-        ),
+        reserve(&mut reviewer, &policy, &snapshot, &second, 2, expiry),
         RegistryError::PortfolioBusy,
     );
 
@@ -242,19 +189,9 @@ fn invalid_terminal_evidence_never_releases_reserved_cash() {
     let record;
 
     {
-        let mut reviewer =
-            DurableReviewer::create(&path, PORTFOLIO, 32)
-                .unwrap();
+        let mut reviewer = DurableReviewer::create(&path, PORTFOLIO, 32).unwrap();
 
-        let receipt = reserve(
-            &mut reviewer,
-            &policy,
-            &snapshot,
-            &original,
-            1,
-            NOW,
-        )
-        .unwrap();
+        let receipt = reserve(&mut reviewer, &policy, &snapshot, &original, 1, NOW).unwrap();
 
         record = receipt.record;
 
@@ -273,22 +210,14 @@ fn invalid_terminal_evidence_never_releases_reserved_cash() {
     let before = fs::read(&path).unwrap();
 
     {
-        let mut reviewer =
-            DurableReviewer::recover(&path, PORTFOLIO)
-                .unwrap();
+        let mut reviewer = DurableReviewer::recover(&path, PORTFOLIO).unwrap();
 
         let mut wrong_order = filled_evidence(&record);
 
-        wrong_order.client_order_id =
-            "different-order".to_owned();
+        wrong_order.client_order_id = "different-order".to_owned();
 
         assert_registry_rejection(
-            reviewer.reconcile(
-                &approval_id(1),
-                wrong_order,
-                &refreshed,
-                NOW + 3,
-            ),
+            reviewer.reconcile(&approval_id(1), wrong_order, &refreshed, NOW + 3),
             RegistryError::InvalidTerminalEvidence,
         );
 
@@ -330,9 +259,7 @@ fn invalid_terminal_evidence_never_releases_reserved_cash() {
     }
 
     {
-        let mut reviewer =
-            DurableReviewer::recover(&path, PORTFOLIO)
-                .unwrap();
+        let mut reviewer = DurableReviewer::recover(&path, PORTFOLIO).unwrap();
 
         assert!(reviewer.registry().is_busy());
 
@@ -354,10 +281,7 @@ fn invalid_terminal_evidence_never_releases_reserved_cash() {
 
     assert!(!inspection.registry().is_busy());
 
-    assert_eq!(
-        inspection.registry().last_snapshot_version(),
-        Some(2)
-    );
+    assert_eq!(inspection.registry().last_snapshot_version(), Some(2));
 
     assert_eq!(
         inspection.registry().get("approval-1").unwrap().state(),
@@ -380,19 +304,9 @@ fn exhausted_registry_capacity_is_preserved_after_restart() {
     let original = intent(1, 10_000);
 
     {
-        let mut reviewer =
-            DurableReviewer::create(&path, PORTFOLIO, 1)
-                .unwrap();
+        let mut reviewer = DurableReviewer::create(&path, PORTFOLIO, 1).unwrap();
 
-        reserve(
-            &mut reviewer,
-            &policy,
-            &snapshot,
-            &original,
-            1,
-            NOW,
-        )
-        .unwrap();
+        reserve(&mut reviewer, &policy, &snapshot, &original, 1, NOW).unwrap();
 
         reviewer
             .cancel_unconsumed(&approval_id(1), NOW + 1)
@@ -401,9 +315,7 @@ fn exhausted_registry_capacity_is_preserved_after_restart() {
 
     let before = fs::read(&path).unwrap();
 
-    let mut reviewer =
-        DurableReviewer::recover(&path, PORTFOLIO)
-            .unwrap();
+    let mut reviewer = DurableReviewer::recover(&path, PORTFOLIO).unwrap();
 
     assert_eq!(reviewer.registry().capacity(), 1);
 
@@ -414,14 +326,7 @@ fn exhausted_registry_capacity_is_preserved_after_restart() {
     let second = intent(2, 10_000);
 
     assert_registry_rejection(
-        reserve(
-            &mut reviewer,
-            &policy,
-            &snapshot,
-            &second,
-            2,
-            NOW + 2,
-        ),
+        reserve(&mut reviewer, &policy, &snapshot, &second, 2, NOW + 2),
         RegistryError::RegistryFull,
     );
 

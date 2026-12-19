@@ -3,11 +3,16 @@
 //! Mutation order:
 //! validate candidate -> append -> sync -> publish.
 //!
-//! Read-only inspection uses the same replay validation
-//! without opening the journal for append.
+//! Writers retain exclusive journal ownership.
+//! Read-only inspection acquires a shared journal lock.
+//!
+//! Structured status objects are diagnostic snapshots,
+//! not execution authorizations.
 
 use std::fmt;
 use std::path::Path;
+
+use crate::approval::ApprovalRecord;
 
 use crate::event::{EventError, RiskEvent};
 
@@ -64,6 +69,63 @@ impl From<EventError> for ReplayError {
     }
 }
 
+/// Owned diagnostic representation of the published
+/// or independently recovered journal state.
+///
+/// This object does not authenticate portfolio balances,
+/// establish current market data or authorize execution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalStatus {
+    pub portfolio_id: String,
+
+    pub last_sequence: u64,
+
+    pub historical_approvals: usize,
+
+    pub registry_capacity: usize,
+
+    pub latest_policy_version: Option<u64>,
+
+    pub latest_snapshot_version: Option<u64>,
+
+    pub active_approval: Option<ApprovalRecord>,
+
+    /// A poisoned writer cannot publish additional
+    /// approval transitions until recovery succeeds.
+    pub poisoned: bool,
+}
+
+impl JournalStatus {
+    fn capture(registry: &ApprovalRegistry, last_sequence: u64, poisoned: bool) -> Self {
+        Self {
+            portfolio_id: registry.portfolio_id().to_owned(),
+
+            last_sequence,
+
+            historical_approvals: registry.len(),
+
+            registry_capacity: registry.capacity(),
+
+            latest_policy_version: registry.last_policy_version(),
+
+            latest_snapshot_version: registry.last_snapshot_version(),
+
+            active_approval: registry.active().cloned(),
+
+            poisoned,
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.active_approval.is_some()
+    }
+
+    pub fn remaining_registry_capacity(&self) -> usize {
+        self.registry_capacity
+            .saturating_sub(self.historical_approvals)
+    }
+}
+
 fn replay_registry(journal: &mut Journal) -> Result<ApprovalRegistry, ReplayError> {
     let first = journal.read_next()?.ok_or(ReplayError::MissingGenesis)?;
 
@@ -78,8 +140,11 @@ fn replay_registry(journal: &mut Journal) -> Result<ApprovalRegistry, ReplayErro
 
 /// Read-only reconstruction of a risk journal.
 ///
-/// This is an inspection result, not a mutable execution
-/// authority.
+/// The shared lock is held throughout replay and is
+/// released before the completed inspection is returned.
+///
+/// The inspection is a historical snapshot of journal state,
+/// not a mutable execution authority.
 #[derive(Debug)]
 pub struct JournalInspection {
     registry: ApprovalRegistry,
@@ -95,12 +160,17 @@ impl JournalInspection {
     pub const fn last_sequence(&self) -> u64 {
         self.last_sequence
     }
+
+    pub fn status(&self) -> JournalStatus {
+        JournalStatus::capture(&self.registry, self.last_sequence, false)
+    }
 }
 
-/// Inspect a stopped or otherwise quiescent journal.
+/// Inspect a journal while holding shared file ownership.
 ///
-/// Concurrent inspection of an actively changing journal
-/// is not guaranteed to produce a consistent result.
+/// An active writer prevents independent inspection.
+///
+/// Multiple cooperating read-only inspectors may coexist.
 pub fn inspect_journal(path: impl AsRef<Path>) -> Result<JournalInspection, ReplayError> {
     let mut journal = Journal::open_read_only(path.as_ref())?;
 
@@ -114,6 +184,9 @@ pub fn inspect_journal(path: impl AsRef<Path>) -> Result<JournalInspection, Repl
 }
 
 /// Durable single-owner approval registry.
+///
+/// Exclusive journal ownership is held throughout the
+/// registry object's lifetime.
 #[derive(Debug)]
 pub struct JournaledRegistry {
     registry: ApprovalRegistry,
@@ -122,6 +195,11 @@ pub struct JournaledRegistry {
 }
 
 impl JournaledRegistry {
+    /// Create a new journal without overwriting existing
+    /// durable evidence.
+    ///
+    /// Initialization should be performed while other
+    /// portfolio coordinators are stopped.
     pub fn create(
         path: impl AsRef<Path>,
         portfolio_id: impl Into<String>,
@@ -145,6 +223,9 @@ impl JournaledRegistry {
     }
 
     /// Recover a complete registry from its durable journal.
+    ///
+    /// Recovery establishes exclusive ownership before
+    /// inspecting the header or replaying records.
     pub fn recover(path: impl AsRef<Path>) -> Result<Self, ReplayError> {
         let mut journal = Journal::open(path.as_ref())?;
 
@@ -167,6 +248,15 @@ impl JournaledRegistry {
 
     pub fn is_poisoned(&self) -> bool {
         self.journal.is_poisoned()
+    }
+
+    /// Capture structured status without opening another
+    /// file handle or attempting to acquire another lock.
+    ///
+    /// This is the appropriate status path while the
+    /// current process owns the journal.
+    pub fn status(&self) -> JournalStatus {
+        JournalStatus::capture(&self.registry, self.last_sequence(), self.is_poisoned())
     }
 
     /// Validate, append, synchronize and publish one event.

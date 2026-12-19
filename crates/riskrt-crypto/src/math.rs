@@ -9,7 +9,7 @@ fn mul(a: u128, b: u128) -> Result<u128, Reject> {
 ///
 /// The caller must provide a nonzero denominator.
 fn ceil_div(n: u128, d: u128) -> u128 {
-    n / d + u128::from(n % d != 0)
+    n.div_ceil(d)
 }
 
 /// Calculate USD notional, rounded UP to cents.
@@ -114,5 +114,18 @@ mod tests {
         };
 
         assert_eq!(notional(1, 1, tiny), Ok(1));
+    }
+
+    #[test]
+    fn ceiling_division_handles_integer_boundaries() {
+        assert_eq!(ceil_div(0, 1), 0);
+
+        assert_eq!(ceil_div(1, 1), 1);
+
+        assert_eq!(ceil_div(10, 3), 4);
+
+        assert_eq!(ceil_div(u128::MAX, 1), u128::MAX);
+
+        assert_eq!(ceil_div(u128::MAX, 2), u128::MAX / 2 + 1);
     }
 }

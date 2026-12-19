@@ -8,12 +8,21 @@
 //! Append success requires sync_all success.
 //! Incomplete trailing frames are rejected.
 //!
-//! Exclusive single-writer ownership must be established
-//! externally.
+//! Writers acquire an exclusive operating-system file lock.
+//! Inspectors acquire a shared operating-system file lock.
+//!
+//! Locks remain held for the lifetime of the file handle.
+//! Lock acquisition is nonblocking and fails closed.
+//!
+//! The journal directory must be trusted. Journal files
+//! must not be renamed, replaced or removed while in use.
 
 use std::fmt;
-use std::fs::{File, OpenOptions};
+
+use std::fs::{File, OpenOptions, TryLockError};
+
 use std::io::{self, Read, Write};
+
 use std::path::Path;
 
 use crate::codec::{CodecError, MAX_PAYLOAD_BYTES, decode_record, encode_record};
@@ -25,18 +34,29 @@ pub const JOURNAL_MAGIC: &[u8; 8] = b"RRTJ0001";
 #[derive(Debug)]
 pub enum JournalError {
     Io(io::Error),
+
     Codec(CodecError),
+
+    LockBusy,
+
     BadMagic,
+
     BadChecksum,
+
     InvalidLength,
+
     TruncatedFrame,
 
     SequenceMismatch { expected: u64, actual: u64 },
 
     ArithmeticOverflow,
+
     ExternalModification,
+
     NotReady,
+
     ReadOnly,
+
     Poisoned,
 }
 
@@ -51,6 +71,8 @@ impl fmt::Display for JournalError {
                 write!(f, "journal codec error: {error}")
             }
 
+            Self::LockBusy => f.write_str("journal is locked by another owner"),
+
             other => write!(f, "{other:?}"),
         }
     }
@@ -60,7 +82,9 @@ impl std::error::Error for JournalError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
+
             Self::Codec(error) => Some(error),
+
             _ => None,
         }
     }
@@ -76,6 +100,30 @@ impl From<CodecError> for JournalError {
     fn from(value: CodecError) -> Self {
         Self::Codec(value)
     }
+}
+
+impl From<TryLockError> for JournalError {
+    fn from(value: TryLockError) -> Self {
+        match value {
+            TryLockError::WouldBlock => Self::LockBusy,
+
+            TryLockError::Error(error) => Self::Io(error),
+        }
+    }
+}
+
+/// Establish journal ownership before reading or writing
+/// any application-level journal contents.
+///
+/// The lock is retained by the file handle itself.
+fn acquire_lock(file: &File, writable: bool) -> Result<(), JournalError> {
+    if writable {
+        file.try_lock()?;
+    } else {
+        file.try_lock_shared()?;
+    }
+
+    Ok(())
 }
 
 /// Standard reflected IEEE CRC32.
@@ -151,6 +199,11 @@ impl Journal {
             .create_new(true)
             .open(path)?;
 
+        // Establish exclusive ownership before initializing
+        // the journal contents.
+
+        acquire_lock(&file, true)?;
+
         file.write_all(JOURNAL_MAGIC)?;
 
         file.sync_all()?;
@@ -182,6 +235,11 @@ impl Journal {
 
     fn open_existing(path: &Path, writable: bool) -> Result<Self, JournalError> {
         let mut file = OpenOptions::new().read(true).append(writable).open(path)?;
+
+        // Ownership must be established before reading
+        // the header or replaying any records.
+
+        acquire_lock(&file, writable)?;
 
         let mut magic = [0_u8; 8];
 
@@ -345,6 +403,9 @@ impl Journal {
             .ok_or(JournalError::ArithmeticOverflow)?;
 
         let result = (|| -> Result<(), JournalError> {
+            // Preserve the existing external modification
+            // defense, even with cooperating owners locked.
+
             if self.file.metadata()?.len() != self.end_offset {
                 return Err(JournalError::ExternalModification);
             }
@@ -373,6 +434,7 @@ mod tests {
     use super::*;
 
     use std::fs;
+
     use std::path::PathBuf;
 
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -480,6 +542,7 @@ mod tests {
 
             // Simulate failure after writing the full
             // frame but before successful sync.
+
             Err(io::Error::other("injected synchronization failure"))
         });
 
@@ -496,9 +559,9 @@ mod tests {
 
         drop(journal);
 
-        // In this controlled test the full frame remains
-        // readable. An actual power failure could produce
-        // a different result.
+        // The complete frame remains readable in this
+        // controlled test. An actual power failure could
+        // produce a different result.
 
         let mut recovered = Journal::open_read_only(&path).unwrap();
 
@@ -509,5 +572,33 @@ mod tests {
         assert_eq!(record.event, genesis());
 
         assert!(recovered.read_next().unwrap().is_none());
+    }
+
+    #[test]
+    fn writer_blocks_second_journal_handle() {
+        let scratch = Scratch::new();
+
+        let path = scratch.path();
+
+        let mut writer = Journal::create(&path).unwrap();
+
+        writer.append(genesis()).unwrap();
+
+        assert!(matches!(Journal::open(&path), Err(JournalError::LockBusy)));
+
+        assert!(matches!(
+            Journal::open_read_only(&path),
+            Err(JournalError::LockBusy)
+        ));
+
+        drop(writer);
+
+        let mut recovered = Journal::open(&path).unwrap();
+
+        let record = recovered.read_next().unwrap().unwrap();
+
+        assert_eq!(record.sequence, 1);
+
+        assert_eq!(record.event, genesis());
     }
 }
