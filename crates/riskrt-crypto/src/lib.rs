@@ -4,6 +4,7 @@
 //! - Exact fixed-point USD spot exposure.
 //! - Multi-asset portfolio risk summaries.
 //! - Concentration and risk limit utilization.
+//! - Shared policy and snapshot validation.
 //! - Standalone spot pre-trade assessment.
 //! - Cash and inventory reservations.
 //! - Approval lifecycle management.
@@ -23,6 +24,7 @@
 mod math;
 mod model;
 mod review;
+mod validation;
 
 pub mod approval;
 pub mod codec;

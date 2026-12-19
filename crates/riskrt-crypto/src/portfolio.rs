@@ -15,6 +15,8 @@ use crate::concentration::{LimitUtilization, concentration_bps, limit_utilizatio
 
 use crate::exposure::{AssetExposure, marked_exposure};
 
+use crate::validation::{validate_policy_structure, validate_snapshot};
+
 use crate::{Asset, Policy, Reject, Snapshot};
 
 /// Risk analytics for one asset within a portfolio.
@@ -25,7 +27,7 @@ pub struct PortfolioAssetRisk {
     /// Utilization of the configured position exposure limit.
     pub position_limit: LimitUtilization,
 
-    /// Percentage of the total marked crypto exposure,
+    /// Percentage of total marked crypto exposure,
     /// represented in basis points and rounded upward.
     pub concentration_bps: u128,
 }
@@ -40,8 +42,8 @@ pub struct PortfolioRiskSummary {
 
     pub snapshot_version: u64,
 
-    /// The policy kill switch is reported independently
-    /// from the portfolio's measured exposure.
+    /// The kill switch is reported independently from
+    /// the portfolio's measured exposure.
     pub policy_enabled: bool,
 
     pub snapshot_observed_at: u64,
@@ -51,7 +53,7 @@ pub struct PortfolioRiskSummary {
     /// Exclusive expiry for the underlying evidence.
     pub valid_until: u64,
 
-    /// Available USD reported by the reconciled snapshot.
+    /// Available USD from the reconciled snapshot.
     ///
     /// This is not total portfolio equity.
     pub available_usd_cents: u128,
@@ -88,108 +90,44 @@ impl PortfolioRiskSummary {
     }
 }
 
-/// Validate structural policy requirements.
-///
-/// Unlike pre-trade review, analytics may report a portfolio
-/// even when the policy kill switch is disabled.
-///
-/// The disabled state remains explicitly visible in the
-/// returned summary.
-fn validate_policy_structure(policy: &Policy) -> Result<(), Reject> {
-    if policy.version == 0
-        || policy.portfolio_id.trim().is_empty()
-        || policy.max_age_seconds == 0
-        || policy.max_price_deviation_bps > 10_000
-        || policy.fee_buffer_bps > 10_000
-        || policy.max_gross_position_cents == 0
-        || policy.products.is_empty()
-        || policy.products.values().any(|limits| {
-            !limits.units.valid()
-                || limits.max_order_lots == 0
-                || limits.max_order_cents == 0
-                || limits.max_position_cents == 0
-        })
-    {
-        return Err(Reject::InvalidPolicy);
-    }
-
-    Ok(())
-}
-
-/// Calculate an exclusive validity deadline.
-///
-/// The age convention matches standalone spot review:
-/// evidence of exactly max_age seconds is still valid.
-fn evidence_expiry(observed: u64, now: u64, max_age: u64) -> Result<u64, Reject> {
-    let age = now.checked_sub(observed).ok_or(Reject::FutureEvidence)?;
-
-    if age > max_age {
-        return Err(Reject::StaleEvidence);
-    }
-
-    observed
-        .checked_add(max_age)
-        .and_then(|value| value.checked_add(1))
-        .ok_or(Reject::ArithmeticOverflow)
-}
-
 /// Produce an independently calculated diagnostic risk summary.
-///
-/// The caller supplies an already reconciled spot-only portfolio
-/// snapshot and the corresponding risk policy.
 ///
 /// Existing exposure breaches are returned in the summary.
 ///
 /// Incomplete, inconsistent, future-dated or stale evidence
 /// causes a rejection.
 ///
-/// This function does not determine whether a subsequent order
-/// is admissible. All orders must still undergo pre-trade review.
+/// The policy may be disabled, but every structural policy
+/// requirement must still be satisfied.
+///
+/// All subsequent orders must undergo independent
+/// pre-trade review.
 pub fn summarize_portfolio(
     policy: &Policy,
     snapshot: &Snapshot,
     now: u64,
 ) -> Result<PortfolioRiskSummary, Reject> {
     // --------------------------------------------------------
-    // 1. Validate policy and portfolio scope.
+    // 1. Validate all portfolio evidence before calculating
+    //    any monetary exposures.
     // --------------------------------------------------------
 
     validate_policy_structure(policy)?;
 
-    if snapshot.portfolio_id != policy.portfolio_id {
-        return Err(Reject::WrongPortfolio);
-    }
-
-    if !snapshot.complete_and_idle {
-        return Err(Reject::UnreconciledOrBusy);
-    }
-
-    if snapshot.version == 0 || snapshot.assets.len() != policy.products.len() {
-        return Err(Reject::InvalidSnapshot);
-    }
-
-    let mut valid_until = evidence_expiry(snapshot.observed_at, now, policy.max_age_seconds)?;
+    let valid_until = validate_snapshot(policy, snapshot, now)?;
 
     // --------------------------------------------------------
-    // 2. Validate every product and calculate marked exposures.
+    // 2. Calculate marked exposure for every configured asset.
     // --------------------------------------------------------
 
     let mut exposures = BTreeMap::new();
 
     let mut gross_marked_cents = 0_u128;
 
-    for (&asset, limits) in &policy.products {
+    for &asset in policy.products.keys() {
         let state = snapshot.assets.get(&asset).ok_or(Reject::InvalidSnapshot)?;
 
-        if state.units != limits.units {
-            return Err(Reject::UnitsMismatch);
-        }
-
         let exposure = marked_exposure(asset, state)?;
-
-        let mark_expiry = evidence_expiry(state.mark_observed_at, now, policy.max_age_seconds)?;
-
-        valid_until = valid_until.min(mark_expiry);
 
         gross_marked_cents = gross_marked_cents
             .checked_add(exposure.marked_position_cents)
@@ -231,7 +169,7 @@ pub fn summarize_portfolio(
     }
 
     // --------------------------------------------------------
-    // 5. Publish the diagnostic summary.
+    // 5. Return the consolidated diagnostic summary.
     // --------------------------------------------------------
 
     Ok(PortfolioRiskSummary {

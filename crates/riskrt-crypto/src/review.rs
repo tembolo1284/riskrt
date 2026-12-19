@@ -1,100 +1,53 @@
 use crate::math::{buffered, inside_collar, notional};
+
+use crate::validation::{
+    validate_enabled_policy, validate_snapshot_header, validate_snapshot_positions,
+};
+
 use crate::{Assessment, Policy, Reject, Side, Snapshot, SpotOrder};
-
-/// Calculate the exclusive validity deadline for observed evidence.
-fn evidence_expiry(observed: u64, now: u64, max_age: u64) -> Result<u64, Reject> {
-    let age = now.checked_sub(observed).ok_or(Reject::FutureEvidence)?;
-
-    if age > max_age {
-        return Err(Reject::StaleEvidence);
-    }
-
-    observed
-        .checked_add(max_age)
-        .and_then(|value| value.checked_add(1))
-        .ok_or(Reject::ArithmeticOverflow)
-}
-
-/// Validate the risk policy before assessing any order.
-///
-/// The policy must be explicitly configured. Invalid or disabled
-/// policies fail closed.
-fn validate_policy(policy: &Policy) -> Result<(), Reject> {
-    if !policy.enabled {
-        return Err(Reject::Disabled);
-    }
-
-    if policy.version == 0
-        || policy.portfolio_id.trim().is_empty()
-        || policy.max_age_seconds == 0
-        || policy.max_price_deviation_bps > 10_000
-        || policy.fee_buffer_bps > 10_000
-        || policy.max_gross_position_cents == 0
-        || policy.products.is_empty()
-        || policy.products.values().any(|limits| {
-            !limits.units.valid()
-                || limits.max_order_lots == 0
-                || limits.max_order_cents == 0
-                || limits.max_position_cents == 0
-        })
-    {
-        return Err(Reject::InvalidPolicy);
-    }
-
-    Ok(())
-}
 
 /// Deterministically assess a standalone spot limit order.
 ///
 /// Risk is assessed using a hypothetical complete fill.
 ///
-/// For the requested asset, the greater of the independent reference
-/// mark and the proposed limit price is used for conservative exposure
-/// and order notional calculations.
+/// For the requested asset, the greater of the independent
+/// reference mark and proposed limit price is used for
+/// conservative exposure and order notional calculations.
 ///
 /// This function does not:
-///
 /// - Submit an order.
 /// - Reserve balances.
 /// - Authenticate external snapshots.
 /// - Coordinate multiple orders or legs.
 /// - Issue authenticated execution authority.
 ///
-/// The caller must establish a complete and reconciled portfolio
-/// with no outstanding execution uncertainty.
+/// The caller must establish a complete and reconciled
+/// portfolio with no outstanding execution uncertainty.
 pub fn assess_spot(
     policy: &Policy,
     snapshot: &Snapshot,
     order: &SpotOrder,
     now: u64,
 ) -> Result<Assessment, Reject> {
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
     // 1. Validate the policy and portfolio identity.
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
 
-    validate_policy(policy)?;
+    validate_enabled_policy(policy)?;
 
-    if order.portfolio_id != policy.portfolio_id || snapshot.portfolio_id != policy.portfolio_id {
+    if order.portfolio_id != policy.portfolio_id {
         return Err(Reject::WrongPortfolio);
     }
 
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
     // 2. Require a complete, reconciled and idle portfolio.
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
 
-    if !snapshot.complete_and_idle {
-        return Err(Reject::UnreconciledOrBusy);
-    }
+    let snapshot_valid_until = validate_snapshot_header(policy, snapshot, now)?;
 
-    if snapshot.version == 0 || snapshot.assets.len() != policy.products.len() {
-        return Err(Reject::InvalidSnapshot);
-    }
-
-    let mut valid_until = evidence_expiry(snapshot.observed_at, now, policy.max_age_seconds)?;
-
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
     // 3. Resolve the requested instrument and its risk policy.
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
 
     let limits = policy
         .products
@@ -106,33 +59,15 @@ pub fn assess_spot(
         .get(&order.asset)
         .ok_or(Reject::InvalidSnapshot)?;
 
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
     // 4. Validate all portfolio positions and independent marks.
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
 
-    for (asset, product) in &policy.products {
-        let state = snapshot.assets.get(asset).ok_or(Reject::InvalidSnapshot)?;
+    let valid_until = validate_snapshot_positions(policy, snapshot, now, snapshot_valid_until)?;
 
-        if state.units != product.units {
-            return Err(Reject::UnitsMismatch);
-        }
-
-        if state.mark_ticks == 0 {
-            return Err(Reject::InvalidSnapshot);
-        }
-
-        if state.available_lots > state.position_lots {
-            return Err(Reject::InvalidSnapshot);
-        }
-
-        let mark_expiry = evidence_expiry(state.mark_observed_at, now, policy.max_age_seconds)?;
-
-        valid_until = valid_until.min(mark_expiry);
-    }
-
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
     // 5. Validate the proposed order.
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
 
     if order.units != limits.units {
         return Err(Reject::UnitsMismatch);
@@ -154,9 +89,9 @@ pub fn assess_spot(
         return Err(Reject::PriceCollar);
     }
 
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
     // 6. Calculate actual and conservative order notionals.
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
 
     let risk_ticks = target.mark_ticks.max(order.limit_ticks);
 
@@ -168,9 +103,9 @@ pub fn assess_spot(
         return Err(Reject::OrderNotionalLimit);
     }
 
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
     // 7. Assess cash requirements or available inventory.
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
 
     let (projected_position_lots, required_usd_cents) = match order.side {
         Side::Buy => {
@@ -199,11 +134,12 @@ pub fn assess_spot(
         }
     };
 
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
     // 8. Calculate projected asset and portfolio exposures.
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
 
     let mut projected_gross_cents = 0_u128;
+
     let mut projected_position_cents = 0_u128;
 
     for (asset, product) in &policy.products {
@@ -230,28 +166,37 @@ pub fn assess_spot(
         }
     }
 
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
     // 9. Enforce the aggregate portfolio exposure limit.
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
 
     if projected_gross_cents > policy.max_gross_position_cents {
         return Err(Reject::GrossPositionLimit);
     }
 
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
     // 10. Return deterministic assessment evidence.
-    // ------------------------------------------------------------
+    // --------------------------------------------------------
 
     Ok(Assessment {
         policy_version: policy.version,
+
         snapshot_version: snapshot.version,
+
         assessed_at: now,
+
         valid_until,
+
         limit_notional_cents,
+
         conservative_order_cents,
+
         required_usd_cents,
+
         projected_position_lots,
+
         projected_position_cents,
+
         projected_gross_cents,
     })
 }
@@ -259,7 +204,9 @@ pub fn assess_spot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::{Asset, AssetState, ProductLimits, Units};
+
     use std::collections::BTreeMap;
 
     const NOW: u64 = 1_000;
@@ -268,26 +215,38 @@ mod tests {
 
     const UNITS: Units = Units {
         quantity_atoms: 1,
+
         quantity_scale: 8,
+
         price_atoms: 1,
+
         price_scale: 2,
     };
 
     fn fixture() -> (Policy, Snapshot, SpotOrder) {
         let product = ProductLimits {
             units: UNITS,
+
             max_order_lots: 10_000,
+
             max_order_cents: 900,
+
             max_position_cents: 1_000,
         };
 
         let policy = Policy {
             enabled: true,
+
             version: 7,
+
             portfolio_id: PORTFOLIO.to_owned(),
+
             max_age_seconds: 5,
+
             max_price_deviation_bps: 100,
+
             fee_buffer_bps: 100,
+
             max_gross_position_cents: 1_150,
 
             products: BTreeMap::from([(Asset::Btc, product), (Asset::Eth, product)]),
@@ -295,9 +254,13 @@ mod tests {
 
         let snapshot = Snapshot {
             version: 42,
+
             portfolio_id: PORTFOLIO.to_owned(),
+
             observed_at: NOW,
+
             complete_and_idle: true,
+
             available_usd_cents: 909,
 
             assets: BTreeMap::from([
@@ -305,9 +268,13 @@ mod tests {
                     Asset::Btc,
                     AssetState {
                         units: UNITS,
+
                         position_lots: 0,
+
                         available_lots: 0,
+
                         mark_ticks: 9_000_000,
+
                         mark_observed_at: NOW - 1,
                     },
                 ),
@@ -315,9 +282,13 @@ mod tests {
                     Asset::Eth,
                     AssetState {
                         units: UNITS,
+
                         position_lots: 100_000,
+
                         available_lots: 100_000,
+
                         mark_ticks: 250_000,
+
                         mark_observed_at: NOW,
                     },
                 ),
@@ -326,10 +297,15 @@ mod tests {
 
         let order = SpotOrder {
             portfolio_id: PORTFOLIO.to_owned(),
+
             asset: Asset::Btc,
+
             side: Side::Buy,
+
             units: UNITS,
+
             lots: 10_000,
+
             limit_ticks: 9_000_000,
         };
 
@@ -343,13 +319,21 @@ mod tests {
         let result = assess_spot(&p, &s, &o, NOW).unwrap();
 
         assert_eq!(result.policy_version, 7);
+
         assert_eq!(result.snapshot_version, 42);
+
         assert_eq!(result.limit_notional_cents, 900);
+
         assert_eq!(result.conservative_order_cents, 900);
+
         assert_eq!(result.required_usd_cents, 909);
+
         assert_eq!(result.projected_position_lots, 10_000);
+
         assert_eq!(result.projected_position_cents, 900);
+
         assert_eq!(result.projected_gross_cents, 1_150);
+
         assert_eq!(result.valid_until, NOW + 5);
     }
 
@@ -389,6 +373,7 @@ mod tests {
         let checked = assess_spot(&p, &s, &o, NOW).unwrap();
 
         assert_eq!(checked.limit_notional_cents, 891);
+
         assert_eq!(checked.conservative_order_cents, 900);
 
         p.products.get_mut(&Asset::Btc).unwrap().max_order_cents = 899;
@@ -455,6 +440,7 @@ mod tests {
         let state = s.assets.get_mut(&Asset::Btc).unwrap();
 
         state.position_lots = 10_000;
+
         state.available_lots = 9_999;
 
         assert_eq!(
@@ -469,7 +455,9 @@ mod tests {
         let checked = assess_spot(&p, &s, &o, NOW).unwrap();
 
         assert_eq!(checked.projected_position_lots, 0);
+
         assert_eq!(checked.required_usd_cents, 0);
+
         assert_eq!(checked.projected_gross_cents, 250);
     }
 
@@ -483,6 +471,7 @@ mod tests {
             let (mut p, mut s, mut o) = fixture();
 
             let product = p.products[&Asset::Btc];
+
             let mut state = s.assets[&Asset::Btc];
 
             state.mark_ticks = ticks;
@@ -492,6 +481,7 @@ mod tests {
             s.assets = BTreeMap::from([(asset, state)]);
 
             o.asset = asset;
+
             o.limit_ticks = ticks;
 
             assert_eq!(asset.product(), symbol);
@@ -509,6 +499,7 @@ mod tests {
         assert_eq!(assess_spot(&p, &s, &o, NOW), Err(Reject::WrongPortfolio));
 
         o.portfolio_id = PORTFOLIO.to_owned();
+
         o.asset = Asset::Sol;
 
         assert_eq!(
@@ -526,6 +517,7 @@ mod tests {
         assert_eq!(assess_spot(&p, &s, &o, NOW), Err(Reject::Disabled));
 
         p.enabled = true;
+
         p.max_age_seconds = 0;
 
         assert_eq!(assess_spot(&p, &s, &o, NOW), Err(Reject::InvalidPolicy));
@@ -543,6 +535,7 @@ mod tests {
         );
 
         s.complete_and_idle = true;
+
         s.assets.remove(&Asset::Eth);
 
         assert_eq!(assess_spot(&p, &s, &o, NOW), Err(Reject::InvalidSnapshot));
@@ -557,6 +550,7 @@ mod tests {
         assert_eq!(assess_spot(&p, &s, &o, NOW), Err(Reject::UnitsMismatch));
 
         o.units = UNITS;
+
         o.lots = 0;
 
         assert_eq!(assess_spot(&p, &s, &o, NOW), Err(Reject::InvalidOrder));
@@ -577,6 +571,7 @@ mod tests {
         let eth = s.assets.get_mut(&Asset::Eth).unwrap();
 
         eth.mark_observed_at = NOW;
+
         eth.mark_ticks = 0;
 
         assert_eq!(assess_spot(&p, &s, &o, NOW), Err(Reject::InvalidSnapshot));
@@ -588,19 +583,24 @@ mod tests {
 
         let units = Units {
             quantity_atoms: u64::MAX,
+
             price_atoms: u64::MAX,
+
             quantity_scale: 0,
+
             price_scale: 0,
         };
 
         let product = p.products.get_mut(&Asset::Btc).unwrap();
 
         product.units = units;
+
         product.max_order_lots = u64::MAX;
 
         s.assets.get_mut(&Asset::Btc).unwrap().units = units;
 
         o.units = units;
+
         o.lots = u64::MAX;
 
         assert_eq!(
@@ -616,5 +616,35 @@ mod tests {
         s.assets.get_mut(&Asset::Btc).unwrap().available_lots = 1;
 
         assert_eq!(assess_spot(&p, &s, &o, NOW), Err(Reject::InvalidSnapshot));
+    }
+
+    #[test]
+    fn preserves_validation_rejection_precedence() {
+        let (mut p, mut s, mut o) = fixture();
+
+        // An unsupported requested product takes precedence
+        // over invalid individual marks.
+
+        o.asset = Asset::Sol;
+
+        s.assets.get_mut(&Asset::Eth).unwrap().mark_observed_at = NOW - 6;
+
+        assert_eq!(
+            assess_spot(&p, &s, &o, NOW),
+            Err(Reject::UnsupportedProduct)
+        );
+
+        // Invalid portfolio-level evidence takes precedence
+        // over requested-product resolution.
+
+        s.observed_at = NOW - 6;
+
+        assert_eq!(assess_spot(&p, &s, &o, NOW), Err(Reject::StaleEvidence));
+
+        // The kill switch takes precedence over both.
+
+        p.enabled = false;
+
+        assert_eq!(assess_spot(&p, &s, &o, NOW), Err(Reject::Disabled));
     }
 }
