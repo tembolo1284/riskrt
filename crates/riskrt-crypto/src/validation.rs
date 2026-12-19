@@ -1,11 +1,11 @@
-//! Shared validation for crypto spot risk evidence.
+//! Shared validation for crypto risk evidence.
 //!
-//! Portfolio analytics and pre-trade review use the same
-//! structural policy and snapshot validation rules.
+//! Spot portfolio analytics, pre-trade review and derivative
+//! exposure calculations share the same market evidence
+//! freshness convention.
 //!
-//! The trading kill switch is deliberately separate:
-//! analytics may inspect a disabled policy, while pre-trade
-//! review must reject new orders.
+//! The trading kill switch remains separate from diagnostic
+//! risk visibility.
 
 use crate::{Policy, Reject, Snapshot};
 
@@ -13,7 +13,7 @@ use crate::{Policy, Reject, Snapshot};
 ///
 /// Evidence with an age exactly equal to max_age remains
 /// valid. Future evidence and arithmetic overflow reject.
-fn evidence_expiry(observed: u64, now: u64, max_age: u64) -> Result<u64, Reject> {
+pub(crate) fn evidence_expiry(observed: u64, now: u64, max_age: u64) -> Result<u64, Reject> {
     let age = now.checked_sub(observed).ok_or(Reject::FutureEvidence)?;
 
     if age > max_age {
@@ -132,9 +132,6 @@ pub(crate) fn validate_snapshot_positions(
 /// Validate a complete reconciled spot portfolio snapshot.
 ///
 /// The caller must first validate the policy structure.
-///
-/// This is the standard evidence-validation path for
-/// portfolio-wide diagnostic analytics.
 pub(crate) fn validate_snapshot(
     policy: &Policy,
     snapshot: &Snapshot,
