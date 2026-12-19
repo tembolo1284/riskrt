@@ -12,18 +12,18 @@
 //! - Exclusive journal writer ownership.
 //! - Read-only journal inspection.
 //! - USD-quoted linear futures specifications.
-//! - Signed long and short derivative positions.
-//! - Exact derivative base and marked notional exposure.
+//! - Signed derivative exposure.
+//! - Exact paper portfolio accounting.
+//! - Partial-fill and fee application.
+//! - Idempotent accounting evidence application.
+//! - Paper accounting reservation adjustments.
 //!
-//! This crate does not communicate with execution venues.
-//! External snapshots and terminal evidence must be
-//! independently established by trusted callers.
+//! The new portfolio ledger is currently in-memory.
+//! Its integration into the durable approval journal
+//! remains a separate milestone.
 //!
-//! Derivative exposure calculations do not yet establish
-//! margin requirements or derivative execution approvals.
-//!
-//! A portfolio summary or successful assessment is not
-//! authenticated live execution authority.
+//! This crate does not communicate with execution venues
+//! or authenticate external execution evidence.
 
 #![forbid(unsafe_code)]
 
@@ -39,6 +39,7 @@ pub mod derivatives;
 pub mod event;
 pub mod exposure;
 pub mod journal;
+pub mod ledger;
 pub mod portfolio;
 pub mod registry;
 pub mod replay;
@@ -57,4 +58,11 @@ pub use portfolio::{PortfolioAssetRisk, PortfolioRiskSummary, summarize_portfoli
 pub use derivatives::{
     LinearContractKind, LinearContractSpec, LinearExposure, LinearInstrumentId, LinearMark,
     LinearPosition, LinearRiskError, marked_linear_exposure,
+};
+
+pub use ledger::{
+    FillReceipt, LedgerAssetView, LedgerEnvironment, LedgerError, LedgerFill, LedgerHold,
+    LedgerOrder, LedgerScope, LedgerTerminalEvidence, LedgerView, OrderProgress, ReserveReceipt,
+    SpotLedger, TerminalReceipt, USD_ATOMS_PER_CENT, USD_ATOMS_PER_DOLLAR, USD_SCALE,
+    exact_quote_atoms,
 };
