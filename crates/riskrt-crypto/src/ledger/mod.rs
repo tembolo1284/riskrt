@@ -14,6 +14,8 @@ mod reconcile;
 mod reservation;
 mod view;
 
+pub mod durable;
+
 use std::collections::BTreeMap;
 
 use crate::{Asset, Units};
@@ -24,7 +26,7 @@ pub use model::*;
 
 pub use view::{LedgerAssetView, LedgerView};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct OrderEntry {
     order: LedgerOrder,
     reserve_receipt: ReserveReceipt,
@@ -36,7 +38,7 @@ struct OrderEntry {
 /// All mutations require exclusive mutable access.
 /// Durable persistence and distributed ownership are
 /// separate integration responsibilities.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpotLedger {
     scope: LedgerScope,
 
