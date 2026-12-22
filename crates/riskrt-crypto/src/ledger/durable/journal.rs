@@ -1,18 +1,16 @@
-//! Append-only paper portfolio journal.
+//! Shared durable journal infrastructure.
 //!
-//! Exclusive writer ownership is maintained for the lifetime
-//! of the journal handle. Read-only inspection uses a shared
-//! lock.
+//! FrameJournal owns physical framing, synchronization,
+//! sequence enforcement, and filesystem ownership.
 //!
-//! Any failed append poisons the writer. Recovery is required
-//! before further accounting mutations may be attempted.
+//! LedgerJournal retains the existing portfolio journal
+//! format and typed record interface.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::Path;
 
 use super::codec::{decode_record, encode_record};
-
 use super::event::{LedgerEvent, LedgerRecord};
 
 use super::frame::{encode_frame, frame_size, read_exact, read_frame};
@@ -55,7 +53,7 @@ fn sync_parent(_path: &Path) -> Result<()> {
 }
 
 #[derive(Debug)]
-pub(super) struct LedgerJournal {
+pub(super) struct FrameJournal {
     file: File,
 
     next_sequence: u64,
@@ -69,8 +67,8 @@ pub(super) struct LedgerJournal {
     poisoned: bool,
 }
 
-impl LedgerJournal {
-    pub(super) fn create(path: &Path) -> Result<Self> {
+impl FrameJournal {
+    pub(super) fn create(path: &Path, magic: &[u8; 8]) -> Result<Self> {
         if !cfg!(unix) {
             return Err(Error::UnsupportedPlatform);
         }
@@ -83,7 +81,7 @@ impl LedgerJournal {
 
         acquire_lock(&file, true)?;
 
-        file.write_all(LEDGER_JOURNAL_MAGIC)?;
+        file.write_all(magic)?;
 
         file.sync_all()?;
 
@@ -92,14 +90,14 @@ impl LedgerJournal {
         Ok(Self {
             file,
             next_sequence: 1,
-            end_offset: LEDGER_JOURNAL_MAGIC.len() as u64,
+            end_offset: magic.len() as u64,
             writable: true,
             ready: true,
             poisoned: false,
         })
     }
 
-    pub(super) fn open(path: &Path, writable: bool) -> Result<Self> {
+    pub(super) fn open(path: &Path, writable: bool, expected_magic: &[u8; 8]) -> Result<Self> {
         if writable && !cfg!(unix) {
             return Err(Error::UnsupportedPlatform);
         }
@@ -112,18 +110,22 @@ impl LedgerJournal {
 
         read_exact(&mut file, &mut magic)?;
 
-        if &magic != LEDGER_JOURNAL_MAGIC {
+        if &magic != expected_magic {
             return Err(Error::BadMagic);
         }
 
         Ok(Self {
             file,
             next_sequence: 1,
-            end_offset: LEDGER_JOURNAL_MAGIC.len() as u64,
+            end_offset: magic.len() as u64,
             writable,
             ready: false,
             poisoned: false,
         })
+    }
+
+    pub(super) fn next_sequence(&self) -> u64 {
+        self.next_sequence
     }
 
     pub(super) fn last_sequence(&self) -> u64 {
@@ -138,7 +140,30 @@ impl LedgerJournal {
         self.poisoned = true;
     }
 
-    pub(super) fn read_next(&mut self) -> Result<Option<LedgerRecord>> {
+    fn payload_sequence(payload: &[u8]) -> Result<u64> {
+        let bytes: [u8; 8] = payload
+            .get(..8)
+            .ok_or(Error::InvalidEncoding)?
+            .try_into()
+            .map_err(|_| Error::InvalidEncoding)?;
+
+        Ok(u64::from_le_bytes(bytes))
+    }
+
+    fn validate_sequence(&self, payload: &[u8]) -> Result<()> {
+        let actual = Self::payload_sequence(payload)?;
+
+        if actual != self.next_sequence {
+            return Err(Error::SequenceMismatch {
+                expected: self.next_sequence,
+                actual,
+            });
+        }
+
+        Ok(())
+    }
+
+    pub(super) fn read_next(&mut self) -> Result<Option<Vec<u8>>> {
         if self.poisoned {
             return Err(Error::Poisoned);
         }
@@ -157,14 +182,7 @@ impl LedgerJournal {
             return Ok(None);
         };
 
-        let record = decode_record(&payload)?;
-
-        if record.sequence != self.next_sequence {
-            return Err(Error::SequenceMismatch {
-                expected: self.next_sequence,
-                actual: record.sequence,
-            });
-        }
+        self.validate_sequence(&payload)?;
 
         let next_sequence = self
             .next_sequence
@@ -177,13 +195,12 @@ impl LedgerJournal {
             .ok_or(Error::ArithmeticOverflow)?;
 
         self.next_sequence = next_sequence;
-
         self.end_offset = end_offset;
 
-        Ok(Some(record))
+        Ok(Some(payload))
     }
 
-    pub(super) fn append(&mut self, event: LedgerEvent) -> Result<u64> {
+    pub(super) fn append(&mut self, payload: &[u8]) -> Result<u64> {
         if self.poisoned {
             return Err(Error::Poisoned);
         }
@@ -196,7 +213,7 @@ impl LedgerJournal {
             return Err(Error::NotReady);
         }
 
-        let result = self.append_checked(event);
+        let result = self.append_checked(payload);
 
         if result.is_err() {
             self.poison();
@@ -205,20 +222,18 @@ impl LedgerJournal {
         result
     }
 
-    fn append_checked(&mut self, event: LedgerEvent) -> Result<u64> {
+    fn append_checked(&mut self, payload: &[u8]) -> Result<u64> {
         if self.file.metadata()?.len() != self.end_offset {
             return Err(Error::ExternalModification);
         }
+
+        self.validate_sequence(payload)?;
 
         let sequence = self.next_sequence;
 
         let next_sequence = sequence.checked_add(1).ok_or(Error::ArithmeticOverflow)?;
 
-        let record = LedgerRecord { sequence, event };
-
-        let payload = encode_record(&record)?;
-
-        let frame = encode_frame(&payload)?;
+        let frame = encode_frame(payload)?;
 
         let end_offset = self
             .end_offset
@@ -227,7 +242,6 @@ impl LedgerJournal {
 
         self.file.write_all(&frame)?;
 
-        // This is the durable commit boundary.
         self.file.sync_all()?;
 
         if self.file.metadata()?.len() != end_offset {
@@ -239,5 +253,70 @@ impl LedgerJournal {
         self.end_offset = end_offset;
 
         Ok(sequence)
+    }
+}
+
+/// Existing typed portfolio journal.
+///
+/// Its original magic, encoding, and public behavior are
+/// retained.
+#[derive(Debug)]
+pub(super) struct LedgerJournal {
+    raw: FrameJournal,
+}
+
+impl LedgerJournal {
+    pub(super) fn create(path: &Path) -> Result<Self> {
+        Ok(Self {
+            raw: FrameJournal::create(path, LEDGER_JOURNAL_MAGIC)?,
+        })
+    }
+
+    pub(super) fn open(path: &Path, writable: bool) -> Result<Self> {
+        Ok(Self {
+            raw: FrameJournal::open(path, writable, LEDGER_JOURNAL_MAGIC)?,
+        })
+    }
+
+    pub(super) fn last_sequence(&self) -> u64 {
+        self.raw.last_sequence()
+    }
+
+    pub(super) fn is_poisoned(&self) -> bool {
+        self.raw.is_poisoned()
+    }
+
+    pub(super) fn poison(&mut self) {
+        self.raw.poison();
+    }
+
+    pub(super) fn read_next(&mut self) -> Result<Option<LedgerRecord>> {
+        self.raw
+            .read_next()?
+            .map(|payload| decode_record(&payload))
+            .transpose()
+    }
+
+    pub(super) fn append(&mut self, event: LedgerEvent) -> Result<u64> {
+        if self.raw.is_poisoned() {
+            return Err(Error::Poisoned);
+        }
+
+        let record = LedgerRecord {
+            sequence: self.raw.next_sequence(),
+            event,
+        };
+
+        let payload = match encode_record(&record) {
+            Ok(payload) => payload,
+
+            Err(error) => {
+                self.raw.poison();
+
+                return Err(error);
+            }
+        };
+
+        self.raw.append(&payload)
     }
 }

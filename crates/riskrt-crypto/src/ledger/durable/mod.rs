@@ -13,6 +13,8 @@ mod frame;
 mod journal;
 mod replay;
 
+pub mod paper;
+
 use std::fmt;
 use std::io;
 
