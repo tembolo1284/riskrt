@@ -183,6 +183,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "dirac-core"
+version = "0.1.0"
+
+[[package]]
+name = "dirac-intent"
+version = "0.1.0"
+dependencies = [
+ "dirac-core",
+ "dirac-rv",
+]
+
+[[package]]
+name = "dirac-paper-proposal"
+version = "0.1.0"
+dependencies = [
+ "dirac-core",
+ "dirac-intent",
+ "dirac-rv",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "dirac-rv"
+version = "0.1.0"
+dependencies = [
+ "dirac-core",
+]
+
+[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -916,11 +947,15 @@ version = "0.1.0"
 name = "riskrt-planck"
 version = "0.1.0"
 dependencies = [
+ "dirac-paper-proposal",
+ "dirac-rv",
  "pauli-core",
  "pauli-planck",
  "pauli-submit",
  "planck-wire",
  "riskrt-crypto",
+ "serde",
+ "serde_json",
  "sha2",
 ]
 

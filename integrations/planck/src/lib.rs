@@ -14,6 +14,8 @@ mod binding;
 mod evidence;
 
 pub mod gate;
+pub mod dirac;
+
 
 use std::fmt;
 

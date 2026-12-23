@@ -17,10 +17,16 @@ pauli-planck = { path = "../../../pauli/crates/pauli-planck" }
 
 planck-wire = { path = "../../../../cpp-workspace/planck/rust/planck-wire", version = "0.4.0" }
 
+dirac-paper-proposal = { path = "../../../dirac/integrations/paper" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 sha2 = "0.10"
 
 [dev-dependencies]
 pauli-submit = { path = "../../../pauli/crates/pauli-submit", default-features = false }
+
+dirac-rv = { path = "../../../dirac/crates/dirac-rv" }
 
 [lints.rust]
 unsafe_code = "forbid"
