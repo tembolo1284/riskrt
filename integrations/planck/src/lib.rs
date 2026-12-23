@@ -13,6 +13,8 @@ mod admission;
 mod binding;
 mod evidence;
 
+pub mod gate;
+
 use std::fmt;
 
 use pauli_planck::PlanckError;

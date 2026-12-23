@@ -1,0 +1,103 @@
+
+//! Observe durable venue reports before updating risk
+//! and portfolio accounting.
+
+use pauli_planck::{
+    OrderRegistry, PaperClaims, PaperWriteOutcome,
+    ReportJournal, TcpSession,
+};
+
+use planck_wire::VenueMessage;
+
+use riskrt_crypto::ledger::durable::paper::PaperCoordinator;
+
+use crate::{
+    ReconciliationReceipt, reconcile_registered,
+};
+
+use super::{
+    GateError, GateResult, RiskOrderRef, load_consumed,
+};
+
+#[derive(Debug)]
+pub struct ObservationReceipt {
+    pub message: VenueMessage,
+
+    pub report_sequence: Option<u64>,
+
+    pub reconciliation: Option<ReconciliationReceipt>,
+}
+
+/// Receive one message.
+///
+/// Numbered execution reports are persisted by Pauli
+/// before riskrt applies economic effects.
+///
+/// If risk reconciliation fails, the TCP connection
+/// is closed and durable evidence remains available
+/// for recovery.
+pub fn receive_and_reconcile(
+    paper: &mut PaperCoordinator,
+    session: &mut TcpSession<'_>,
+    registry: &OrderRegistry,
+    reports: &mut ReportJournal,
+    claims: &PaperClaims,
+    order: &RiskOrderRef,
+) -> GateResult<ObservationReceipt> {
+    load_consumed(
+        paper,
+        registry,
+        reports,
+        order,
+    )?;
+
+    claims.ensure_healthy()?;
+
+    if !claims.is_claimed(order.wire_client_id) {
+        return Err(GateError::MissingSubmissionClaim);
+    }
+
+    if claims.write_outcome(order.wire_client_id)
+        == Some(PaperWriteOutcome::NotSent)
+    {
+        return Err(GateError::InvalidState(
+            "submission is recorded as not sent",
+        ));
+    }
+
+    let observed = session.receive(reports)?;
+
+    let sequence = observed.persistence?;
+
+    let reconciliation = if sequence.is_some() {
+        match reconcile_registered(
+            paper,
+            registry,
+            reports,
+            order.wire_client_id,
+            &order.approval_id,
+            order.clock,
+        ) {
+            Ok(receipt) => Some(receipt),
+
+            Err(error) => {
+                session.close();
+
+                return Err(error.into());
+            }
+        }
+    } else {
+        // Heartbeats and other control messages do not
+        // change accounting balances.
+        None
+    };
+
+    Ok(ObservationReceipt {
+        message: observed.message,
+
+        report_sequence: sequence,
+
+        reconciliation,
+    })
+}
+
