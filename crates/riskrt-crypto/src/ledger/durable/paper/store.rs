@@ -116,6 +116,40 @@ impl PaperCoordinator {
         })
     }
 
+    /// Return previously booked execution evidence in
+    /// original accounting application order.
+    ///
+    /// This is a read-only recovery interface. Historical
+    /// evidence must not be interpreted as permission
+    /// to submit another order.
+    pub fn recorded_fills(&self, client_order_id: &str) -> Result<Vec<LedgerFill>> {
+        self.ensure_ready()?;
+
+        let mut fills: Vec<(u64, LedgerFill)> = self
+            .state
+            .ledger
+            .fills
+            .values()
+            .filter(|(fill, _)| fill.client_order_id == client_order_id)
+            .map(|(fill, receipt)| (receipt.version, fill.clone()))
+            .collect();
+
+        fills.sort_unstable_by_key(|(version, _)| *version);
+
+        Ok(fills.into_iter().map(|(_, fill)| fill).collect())
+    }
+
+    /// Durably require reconciliation after an external
+    /// execution adapter detects inconsistent evidence.
+    ///
+    /// Existing reservations remain active.
+    /// No automatic halt-clear operation is provided.
+    pub fn require_reconciliation(&mut self, reason: HaltReason) -> Result<()> {
+        self.ensure_ready()?;
+
+        self.persist_halt(reason)
+    }
+
     fn ensure_ready(&self) -> Result<()> {
         if self.journal.is_poisoned() {
             return Err(DurableLedgerError::Poisoned.into());

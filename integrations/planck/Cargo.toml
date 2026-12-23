@@ -1,0 +1,29 @@
+[package]
+name = "riskrt-planck"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+description = "Durable riskrt and Pauli Planck paper trading integration"
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+riskrt-crypto = { path = "../../crates/riskrt-crypto" }
+
+pauli-core = { path = "../../../pauli/crates/pauli-core" }
+pauli-planck = { path = "../../../pauli/crates/pauli-planck" }
+
+planck-wire = { path = "../../../../cpp-workspace/planck/rust/planck-wire", version = "0.4.0" }
+
+sha2 = "0.10"
+
+[dev-dependencies]
+pauli-submit = { path = "../../../pauli/crates/pauli-submit", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
