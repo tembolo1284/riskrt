@@ -1,0 +1,54 @@
+riskrt / Pauli / Planck paper laboratory
+=======================================
+Mode: Execute
+Endpoint: 127.0.0.1:39247
+Maker pre-trade approval: PASSED
+  Approval: risk-lab-maker-approval
+Taker pre-trade approval: PASSED
+  Approval: risk-lab-taker-approval
+maker risk fingerprint: fdee3a7f542fffe968f27a252d5c5e207662d71844dcd9c272cbbcf207e8691f
+maker risk consumption: PASSED
+maker write disposition: WriteCompleted
+maker report 1: OrderAccepted(OrderAccepted { client_order_id: 1, order_id: 16777216, timestamp: 1798058749346058886 })
+Actual maker accepted: 16777216
+taker risk fingerprint: 13b96fd983acf1eb134d44f7c6f818486f5a4b1589828ef2c55d001c67eb3cb7
+taker risk consumption: PASSED
+taker write disposition: WriteCompleted
+taker report 1: OrderAccepted(OrderAccepted { client_order_id: 1, order_id: 33554433, timestamp: 1798058749357807763 })
+taker report 2: Executed(Executed { liquidity: Taker, order_id: 33554433, match_id: 1, price: 5000000, qty: 40000, leaves: 0, timestamp: 1798058749357807763 })
+maker report 2: Executed(Executed { liquidity: Maker, order_id: 16777216, match_id: 1, price: 5000000, qty: 40000, leaves: 60000, timestamp: 1798058749357807763 })
+Actual Planck match: PASSED
+  Match ID: 1
+  Filled lots: 40000
+  Price ticks: 5000000
+Partial and full risk accounting: PASSED
+maker report 3: Canceled(Canceled { reason: UserRequested, order_id: 16777216, qty: 60000, timestamp: 1798058749378534473 })
+mode=actual-planck-paper-risk
+epoch=1798058749276528897
+maker_order_id=16777216
+taker_order_id=33554433
+match_id=1
+price_ticks=5000000
+filled_lots=40000
+canceled_lots=60000
+trade_timestamp_ns=1798058749357807763
+cancel_timestamp_ns=1798058749378534473
+maker_cash_atoms=80000000000000000000
+taker_cash_atoms=120000000000000000000
+maker_btc_atoms=40000
+taker_btc_atoms=0
+combined_cash_atoms=200000000000000000000
+combined_btc_atoms=40000
+maker_risk_sequence=5
+taker_risk_sequence=5
+maker_next_report=4
+taker_next_report=3
+cash_conservation=true
+inventory_conservation=true
+active_reservations=0
+live_trading=false
+Cash conservation: PASSED
+BTC conservation: PASSED
+Terminal reconciliation: PASSED
+ACTUAL PLANCK RISK EXECUTION PASSED
+No Coinbase order was transmitted.

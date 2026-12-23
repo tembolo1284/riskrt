@@ -1,0 +1,11 @@
+{
+  "mode": "actual-planck-paper-risk",
+  "status": "passed",
+  "endpoint": "127.0.0.1:39247",
+  "execute_exit": 0,
+  "recover_exit": 0,
+  "receipt_match": true,
+  "venue_exit": 0,
+  "venue_clean_shutdown": true,
+  "live_trading": false
+}

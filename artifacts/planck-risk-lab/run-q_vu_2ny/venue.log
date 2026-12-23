@@ -1,0 +1,22 @@
+planckd 1 shard, 1 symbol (ids 1 to 1), prices 4999000 to 5003095
+feed stream 0 -> 127.0.0.1:50478
+order entry on 127.0.0.1:39247
+a shard or a disk stuck for 10000 ms stops the venue
+clients: 2 listed in /home/paullopez/rust-workspace/riskrt/artifacts/planck-risk-lab/run-q_vu_2ny/clients.txt
+clients: a dead line is never noticed (--idle-timeout 0)
+clients: the last 1024 reports of each are held for it to ask for again, for the first 8 clients (epoch 1798058749276528897)
+retransmit requests on 127.0.0.1:50572
+feed recovery: none. A subscriber that falls further behind than the retransmit history cannot catch up (--recovery)
+replication: none. This is the only copy of the journal (--replicate)
+journal in /home/paullopez/rust-workspace/riskrt/artifacts/planck-risk-lab/run-q_vu_2ny/venue-journal, synced within 0 ms
+durable: nobody is told what a command did until it is on disk
+if the journal fails the venue stops
+shard 0 replayed 0 commands
+ready
+stopping
+stats engine commands=10 accepted=2 rejected=0 trades=1 cancels=1 disconnect_cancels=0 resting=0 stalls=0
+stats gateway sessions=0 connections=6 logins=6 messages=9 rejected=0 busy=0 reports=5 unsent=0 protocol_errors=0 slow_consumers=0 bad_credentials=0 session_closes=6 heartbeats=0 idle_timeouts=0 login_timeouts=0 rebuilt=0 recovered=0 recoveries=0 recovery_gaps=0 duplicate_orders=0 durable_waits=81
+stats feed messages=3 datagrams=3 heartbeats=0 send_failures=0 retransmit_requests=0 retransmitted=0 refused=0 limited=0
+stats latency reports=5 p50_ns=4381231 p99_ns=4381231 p999_ns=4381231 max_ns=4381231
+stats journal records=10 bytes=480 syncs=10 discarded=0 failed=0
+stats durable records=10 p50_ns=2359295 p99_ns=4202124 p999_ns=4202124 max_ns=4202124 sync_p50_ns=2359295 sync_p99_ns=4183058 sync_max_ns=4183058
