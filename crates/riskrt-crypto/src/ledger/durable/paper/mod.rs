@@ -15,6 +15,8 @@ mod model;
 mod state;
 mod store;
 
+pub mod bridge;
+
 use std::fmt;
 
 use crate::Reject;
