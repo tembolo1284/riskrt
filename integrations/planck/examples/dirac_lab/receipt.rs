@@ -4,10 +4,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
-use pauli_planck::{
-    PaperWriteOutcome,
-    inspect_cancel,
-};
+use pauli_planck::{PaperWriteOutcome, inspect_cancel};
 
 use riskrt_crypto::Asset;
 
@@ -17,22 +14,12 @@ use riskrt_planck::dirac::DayProposal;
 
 use serde_json::{Value, json};
 
-use super::evidence::{
-    CompletedTrade,
-    verify_completed,
-};
+use super::evidence::{CompletedTrade, verify_completed};
 
 use super::input::invalid;
 
 use super::model::{
-    CANCEL_LOTS,
-    INITIAL_CASH,
-    LabResult,
-    Role,
-    TAKER_LOTS,
-    TRADE_QUOTE,
-    WIRE_ID,
-    report_clock,
+    CANCEL_LOTS, INITIAL_CASH, LabResult, Role, TAKER_LOTS, TRADE_QUOTE, WIRE_ID, report_clock,
 };
 
 use super::store::ClientStore;
@@ -44,58 +31,34 @@ fn portfolio_receipt(
 ) -> LabResult<Value> {
     let status = store.paper.status()?;
 
-    let approval_id =
-        role.approval_id();
+    let approval_id = role.approval_id();
 
     let approval = store
         .paper
         .approval(&approval_id)?
-        .ok_or_else(|| {
-            invalid(
-                "missing historical approval",
-            )
-        })?;
+        .ok_or_else(|| invalid("missing historical approval"))?;
 
     let terminal = approval
         .terminal
         .as_ref()
-        .ok_or_else(|| {
-            invalid(
-                "missing terminal evidence",
-            )
-        })?;
+        .ok_or_else(|| invalid("missing terminal evidence"))?;
 
     let consumed_at = approval
         .consumed_at
-        .ok_or_else(|| {
-            invalid(
-                "approval was not consumed",
-            )
-        })?;
+        .ok_or_else(|| invalid("approval was not consumed"))?;
 
-    let (
-        expected_cash,
-        expected_btc,
-        outcome,
-        terminal_ns,
-    ) = match role {
+    let (expected_cash, expected_btc, outcome, terminal_ns) = match role {
         Role::Maker(_) => (
             INITIAL_CASH - TRADE_QUOTE,
-
             u128::from(TAKER_LOTS),
-
             TerminalOutcome::Cancelled,
-
             trade.canceled_at_ns,
         ),
 
         Role::Taker => (
             INITIAL_CASH + TRADE_QUOTE,
-
             0,
-
             TerminalOutcome::Filled,
-
             trade.matched.timestamp_ns,
         ),
     };
@@ -103,73 +66,41 @@ fn portfolio_receipt(
     let asset = status
         .ledger
         .asset(Asset::Btc)
-        .ok_or_else(|| {
-            invalid(
-                "missing BTC position",
-            )
-        })?;
+        .ok_or_else(|| invalid("missing BTC position"))?;
 
     if status.halt_reason.is_some()
         || status.ledger.reconciliation_required
         || !status.ledger.is_idle()
         || status.ledger.active_hold.is_some()
         || status.ledger.held_usd_atoms != 0
-        || status.ledger.cash_usd_atoms
-            != expected_cash
-        || status.ledger.available_usd_atoms
-            != expected_cash
+        || status.ledger.cash_usd_atoms != expected_cash
+        || status.ledger.available_usd_atoms != expected_cash
         || asset.position_atoms != expected_btc
         || asset.held_atoms != 0
         || terminal.outcome != outcome
-        || terminal.cumulative_filled_lots
-            != u64::from(TAKER_LOTS)
-        || terminal.cumulative_quote_usd_atoms
-            != TRADE_QUOTE
+        || terminal.cumulative_filled_lots != u64::from(TAKER_LOTS)
+        || terminal.cumulative_quote_usd_atoms != TRADE_QUOTE
         || terminal.cumulative_fee_usd_atoms != 0
-        || terminal.terminal_at
-            != report_clock().unix_seconds(
-                terminal_ns,
-            )?
+        || terminal.terminal_at != report_clock().unix_seconds(terminal_ns)?
     {
-        return Err(
-            invalid(
-                "terminal accounting mismatch",
-            )
-            .into(),
-        );
+        return Err(invalid("terminal accounting mismatch").into());
     }
 
-    let fills = store.paper.recorded_fills(
-        &approval.admission.intent.order
-            .client_order_id,
-    )?;
+    let fills = store
+        .paper
+        .recorded_fills(&approval.admission.intent.order.client_order_id)?;
 
-    let [fill] = fills.as_slice()
-    else {
-        return Err(
-            invalid(
-                "expected one durable execution",
-            )
-            .into(),
-        );
+    let [fill] = fills.as_slice() else {
+        return Err(invalid("expected one durable execution").into());
     };
 
     if fill.lots != u64::from(TAKER_LOTS)
         || fill.quote_usd_atoms != TRADE_QUOTE
         || fill.fee_usd_atoms != 0
-        || fill.executed_at
-            != report_clock().unix_seconds(
-                trade.matched.timestamp_ns,
-            )?
-        || store.claims.write_outcome(WIRE_ID)
-            != Some(PaperWriteOutcome::WriteCompleted)
+        || fill.executed_at != report_clock().unix_seconds(trade.matched.timestamp_ns)?
+        || store.claims.write_outcome(WIRE_ID) != Some(PaperWriteOutcome::WriteCompleted)
     {
-        return Err(
-            invalid(
-                "fill or submission mismatch",
-            )
-            .into(),
-        );
+        return Err(invalid("fill or submission mismatch").into());
     }
 
     let admission = &approval.admission;
@@ -251,21 +182,11 @@ pub fn completed_receipt(
     taker: &ClientStore,
     proposal: &DayProposal,
 ) -> LabResult<Value> {
-    if maker.reports.checkpoint().epoch()
-        != taker.reports.checkpoint().epoch()
-    {
-        return Err(
-            invalid(
-                "venue epoch mismatch",
-            )
-            .into(),
-        );
+    if maker.reports.checkpoint().epoch() != taker.reports.checkpoint().epoch() {
+        return Err(invalid("venue epoch mismatch").into());
     }
 
-    let trade = verify_completed(
-        &maker.messages(),
-        &taker.messages(),
-    )?;
+    let trade = verify_completed(&maker.messages(), &taker.messages())?;
 
     let cancellation = inspect_cancel(
         &maker.cancels,
@@ -277,18 +198,11 @@ pub fn completed_receipt(
 
     if !cancellation.cancellation_confirmed()
         || !cancellation.order_is_terminal()
-        || cancellation.cancelled_lots
-            != u64::from(CANCEL_LOTS)
+        || cancellation.cancelled_lots != u64::from(CANCEL_LOTS)
         || cancellation.open_lots != Some(0)
-        || cancellation.local_write_outcome
-            != Some(PaperWriteOutcome::WriteCompleted)
+        || cancellation.local_write_outcome != Some(PaperWriteOutcome::WriteCompleted)
     {
-        return Err(
-            invalid(
-                "cancellation evidence mismatch",
-            )
-            .into(),
-        );
+        return Err(invalid("cancellation evidence mismatch").into());
     }
 
     let maker_status = maker.paper.status()?;
@@ -298,44 +212,27 @@ pub fn completed_receipt(
     let combined_cash = maker_status
         .ledger
         .cash_usd_atoms
-        .checked_add(
-            taker_status.ledger.cash_usd_atoms,
-        )
-        .ok_or_else(|| {
-            invalid("cash overflow")
-        })?;
+        .checked_add(taker_status.ledger.cash_usd_atoms)
+        .ok_or_else(|| invalid("cash overflow"))?;
 
     let maker_btc = maker_status
         .ledger
         .asset(Asset::Btc)
-        .ok_or_else(|| {
-            invalid("missing maker BTC")
-        })?
+        .ok_or_else(|| invalid("missing maker BTC"))?
         .position_atoms;
 
     let taker_btc = taker_status
         .ledger
         .asset(Asset::Btc)
-        .ok_or_else(|| {
-            invalid("missing taker BTC")
-        })?
+        .ok_or_else(|| invalid("missing taker BTC"))?
         .position_atoms;
 
     let combined_btc = maker_btc
         .checked_add(taker_btc)
-        .ok_or_else(|| {
-            invalid("inventory overflow")
-        })?;
+        .ok_or_else(|| invalid("inventory overflow"))?;
 
-    if combined_cash != 2 * INITIAL_CASH
-        || combined_btc != u128::from(TAKER_LOTS)
-    {
-        return Err(
-            invalid(
-                "cross-portfolio conservation failure",
-            )
-            .into(),
-        );
+    if combined_cash != 2 * INITIAL_CASH || combined_btc != u128::from(TAKER_LOTS) {
+        return Err(invalid("cross-portfolio conservation failure").into());
     }
 
     Ok(json!({
@@ -406,17 +303,10 @@ pub fn completed_receipt(
     }))
 }
 
-pub fn write_json(
-    path: &Path,
-    value: &Value,
-) -> LabResult<()> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
+pub fn write_json(path: &Path, value: &Value) -> LabResult<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
 
-    let text =
-        serde_json::to_string_pretty(value)?;
+    let text = serde_json::to_string_pretty(value)?;
 
     file.write_all(text.as_bytes())?;
 
@@ -426,9 +316,7 @@ pub fn write_json(
 
     let parent = path
         .parent()
-        .ok_or_else(|| {
-            invalid("missing receipt directory")
-        })?;
+        .ok_or_else(|| invalid("missing receipt directory"))?;
 
     File::open(parent)?.sync_all()?;
 

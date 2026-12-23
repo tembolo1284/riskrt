@@ -13,9 +13,8 @@ mod admission;
 mod binding;
 mod evidence;
 
-pub mod gate;
 pub mod dirac;
-
+pub mod gate;
 
 use std::fmt;
 

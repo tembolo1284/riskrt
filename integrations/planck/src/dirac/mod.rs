@@ -18,18 +18,9 @@ use riskrt_crypto::ledger::durable::paper::PaperError;
 
 use crate::IntegrationError;
 
-pub use proposal::{
-    DAY_SCHEMA,
-    DayProposal,
-    day_proposal_id,
-    read_day_proposal,
-};
+pub use proposal::{DAY_SCHEMA, DayProposal, day_proposal_id, read_day_proposal};
 
-pub use review::{
-    ReplayReview,
-    review_registered_day,
-    replay_deadline,
-};
+pub use review::{ReplayReview, replay_deadline, review_registered_day};
 
 pub type DiracResult<T> = Result<T, DiracError>;
 
@@ -69,10 +60,7 @@ pub enum DiracError {
 }
 
 impl fmt::Display for DiracError {
-    fn fmt(
-        &self,
-        f: &mut fmt::Formatter<'_>,
-    ) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Handoff(error) => {
                 write!(f, "Dirac reproduction: {error}")
@@ -96,9 +84,7 @@ impl fmt::Display for DiracError {
 }
 
 impl std::error::Error for DiracError {
-    fn source(
-        &self,
-    ) -> Option<&(dyn std::error::Error + 'static)> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Handoff(error) => Some(error),
 

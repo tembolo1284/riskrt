@@ -3,130 +3,62 @@
 use std::fs;
 
 use pauli_planck::{
-    CancelPlan,
-    OrderRegistry,
-    PaperClaims,
-    PaperWriteOutcome,
-    ReportJournal,
-    TcpSession,
+    CancelPlan, OrderRegistry, PaperClaims, PaperWriteOutcome, ReportJournal, TcpSession,
 };
 
 use riskrt_crypto::Reject;
 
 use riskrt_crypto::ledger::durable::HaltReason;
 
-use riskrt_crypto::ledger::durable::paper::{
-    PaperCoordinator,
-    PaperError,
-};
+use riskrt_crypto::ledger::durable::paper::{PaperCoordinator, PaperError};
 
-use riskrt_planck::{
-    IntegrationError,
-    reconcile_registered,
-};
+use riskrt_planck::{IntegrationError, reconcile_registered};
 
 use riskrt_planck::dirac::{
-    DayProposal,
-    DiracError,
-    ReplayReview,
-    read_day_proposal,
-    review_registered_day,
+    DayProposal, DiracError, ReplayReview, read_day_proposal, review_registered_day,
 };
 
 use riskrt_planck::gate::{
-    CancelJournals,
-    RiskSendDisposition,
-    cancel_working,
-    prepare_risk_send,
-    send_risk_gated,
+    CancelJournals, RiskSendDisposition, cancel_working, prepare_risk_send, send_risk_gated,
     unix_millis,
 };
 
 use serde_json::{Value, json};
 
-use super::evidence::{
-    validate_live_clock,
-    verify_maker_working,
-    verify_match,
-    wall_clock_ns,
-};
+use super::evidence::{validate_live_clock, verify_maker_working, verify_match, wall_clock_ns};
 
-use super::fixture::{
-    ACCOUNT_ID,
-    RUN_ID,
-};
+use super::fixture::{ACCOUNT_ID, RUN_ID};
 
-use super::input::{
-    LabInput,
-    invalid,
-};
+use super::input::{LabInput, invalid};
 
 use super::model::{
-    INITIAL_CASH,
-    LabResult,
-    MAKER_FEE,
-    MAKER_INITIAL_HOLD,
-    MAKER_LOTS,
-    MAKER_PARTIAL_HOLD,
-    PRICE_TICKS,
-    Role,
-    SYMBOL_ID,
-    TRADE_QUOTE,
-    WIRE_ID,
-    independent_market,
-    report_clock,
+    INITIAL_CASH, LabResult, MAKER_FEE, MAKER_INITIAL_HOLD, MAKER_LOTS, MAKER_PARTIAL_HOLD,
+    PRICE_TICKS, Role, SYMBOL_ID, TRADE_QUOTE, WIRE_ID, independent_market, report_clock,
 };
 
 use super::next_order::register_next;
 
-use super::receipt::{
-    completed_receipt,
-    write_json,
-};
+use super::receipt::{completed_receipt, write_json};
 
-use super::store::{
-    ClientStore,
-    connect,
-    require_ready,
-};
+use super::store::{ClientStore, connect, require_ready};
 
-fn load_proposal(
-    input: &LabInput,
-    sequence: u64,
-) -> LabResult<DayProposal> {
+fn load_proposal(input: &LabInput, sequence: u64) -> LabResult<DayProposal> {
     let root = input
         .state_dir
         .parent()
-        .ok_or_else(|| {
-            invalid("missing artifact directory")
-        })?;
+        .ok_or_else(|| invalid("missing artifact directory"))?;
 
-    let path = root.join(
-        format!(
-            "day-sequence-{sequence}.json",
-        ),
-    );
+    let path = root.join(format!("day-sequence-{sequence}.json",));
 
     let text = fs::read_to_string(path)?;
 
-    let proposal = read_day_proposal(
-        &text,
-        RUN_ID,
-        ACCOUNT_ID,
-    )?;
+    let proposal = read_day_proposal(&text, RUN_ID, ACCOUNT_ID)?;
 
     if proposal.sequence() != sequence
-        || proposal.lots()
-            != u64::from(MAKER_LOTS)
-        || proposal.limit_ticks()
-            != u64::try_from(PRICE_TICKS)?
+        || proposal.lots() != u64::from(MAKER_LOTS)
+        || proposal.limit_ticks() != u64::try_from(PRICE_TICKS)?
     {
-        return Err(
-            invalid(
-                "unexpected shared proposal fixture",
-            )
-            .into(),
-        );
+        return Err(invalid("unexpected shared proposal fixture").into());
     }
 
     Ok(proposal)
@@ -140,38 +72,16 @@ fn send(
     claims: &mut PaperClaims,
     role: Role<'_>,
 ) -> LabResult<()> {
-    let plan = prepare_risk_send(
-        paper,
-        registry,
-        reports,
-        role.risk_order(),
-        3_000,
-    )?;
+    let plan = prepare_risk_send(paper, registry, reports, role.risk_order(), 3_000)?;
 
-    let confirmation =
-        plan.confirmation();
+    let confirmation = plan.confirmation();
 
-    let approved =
-        plan.approve(&confirmation)?;
+    let approved = plan.approve(&confirmation)?;
 
-    let result = send_risk_gated(
-        paper,
-        session,
-        registry,
-        reports,
-        claims,
-        approved,
-    )?;
+    let result = send_risk_gated(paper, session, registry, reports, claims, approved)?;
 
-    if result.disposition()
-        != RiskSendDisposition::WriteCompleted
-    {
-        return Err(
-            invalid(
-                "submission incomplete; no retry",
-            )
-            .into(),
-        );
+    if result.disposition() != RiskSendDisposition::WriteCompleted {
+        return Err(invalid("submission incomplete; no retry").into());
     }
 
     println!(
@@ -194,72 +104,38 @@ fn observe(
 
     let approval = paper
         .approval(&role.approval_id())?
-        .ok_or_else(|| {
-            invalid(
-                "missing consumed approval",
-            )
-        })?;
+        .ok_or_else(|| invalid("missing consumed approval"))?;
 
     if !approval.is_consumed()
         || !claims.is_claimed(WIRE_ID)
-        || claims.write_outcome(WIRE_ID)
-            == Some(PaperWriteOutcome::NotSent)
+        || claims.write_outcome(WIRE_ID) == Some(PaperWriteOutcome::NotSent)
     {
-        return Err(
-            invalid(
-                "execution lacks a valid send claim",
-            )
-            .into(),
-        );
+        return Err(invalid("execution lacks a valid send claim").into());
     }
 
     let report = session.receive(reports)?;
 
     let sequence = report
         .persistence?
-        .ok_or_else(|| {
-            invalid(
-                "expected durable execution report",
-            )
-        })?;
+        .ok_or_else(|| invalid("expected durable execution report"))?;
 
     let last = reports
         .reports()
         .last()
-        .ok_or_else(|| {
-            invalid(
-                "missing persisted report",
-            )
-        })?;
+        .ok_or_else(|| invalid("missing persisted report"))?;
 
-    if last.sequence != sequence
-        || last.message != report.message
-    {
+    if last.sequence != sequence || last.message != report.message {
         session.close();
 
-        paper.require_reconciliation(
-            HaltReason::FillRejected,
-        )?;
+        paper.require_reconciliation(HaltReason::FillRejected)?;
 
-        return Err(
-            invalid(
-                "report persistence mismatch",
-            )
-            .into(),
-        );
+        return Err(invalid("report persistence mismatch").into());
     }
 
-    if let Err(error) =
-        validate_live_clock(
-            report.message,
-            wall_clock_ns()?,
-        )
-    {
+    if let Err(error) = validate_live_clock(report.message, wall_clock_ns()?) {
         session.close();
 
-        paper.require_reconciliation(
-            HaltReason::FillRejected,
-        )?;
+        paper.require_reconciliation(HaltReason::FillRejected)?;
 
         return Err(error.into());
     }
@@ -283,37 +159,20 @@ fn observe(
     Ok(())
 }
 
-pub fn execute(
-    input: &LabInput,
-) -> LabResult<()> {
-    let proposal = load_proposal(
-        input,
-        2,
-    )?;
+pub fn execute(input: &LabInput) -> LabResult<()> {
+    let proposal = load_proposal(input, 2)?;
 
-    println!(
-        "Dirac reproduction: PASSED",
-    );
+    println!("Dirac reproduction: PASSED",);
 
-    println!(
-        "Original proposal: {}",
-        proposal.origin_id(),
-    );
+    println!("Original proposal: {}", proposal.origin_id(),);
 
-    println!(
-        "DAY proposal: {}",
-        proposal.proposal_id(),
-    );
+    println!("DAY proposal: {}", proposal.proposal_id(),);
 
-    let maker_role =
-        Role::Maker(&proposal);
+    let maker_role = Role::Maker(&proposal);
 
-    let taker_role =
-        Role::Taker;
+    let taker_role = Role::Taker;
 
-    fs::create_dir(
-        &input.state_dir,
-    )?;
+    fs::create_dir(&input.state_dir)?;
 
     let mut maker = ClientStore::create(
         &input.state_dir,
@@ -336,18 +195,14 @@ pub fn execute(
     let mut maker_session = connect(
         input.endpoint,
         &maker.ids,
-        Some(
-            maker.reports.checkpoint(),
-        ),
+        Some(maker.reports.checkpoint()),
         input.tokens[0],
     )?;
 
     let mut taker_session = connect(
         input.endpoint,
         &taker.ids,
-        Some(
-            taker.reports.checkpoint(),
-        ),
+        Some(taker.reports.checkpoint()),
         input.tokens[1],
     )?;
 
@@ -355,29 +210,17 @@ pub fn execute(
 
     require_ready(&taker_session, 0)?;
 
-    if maker_session.checkpoint().epoch()
-        != taker_session.checkpoint().epoch()
-    {
-        return Err(
-            invalid(
-                "venue epoch mismatch",
-            )
-            .into(),
-        );
+    if maker_session.checkpoint().epoch() != taker_session.checkpoint().epoch() {
+        return Err(invalid("venue epoch mismatch").into());
     }
 
     // Independent market evidence, not the embedded
     // Dirac research quote.
     let now = unix_millis()? / 1_000;
 
-    let scope =
-        maker.ids.scope().clone();
+    let scope = maker.ids.scope().clone();
 
-    let market = independent_market(
-        &scope,
-        101,
-        now,
-    )?;
+    let market = independent_market(&scope, 101, now)?;
 
     let admission = review_registered_day(
         &mut maker.paper,
@@ -392,8 +235,7 @@ pub fn execute(
 
             expected_symbol_id: SYMBOL_ID,
 
-            replay_now_ns:
-                proposal.created_at_ns(),
+            replay_now_ns: proposal.created_at_ns(),
 
             wall_now_seconds: now,
 
@@ -403,25 +245,13 @@ pub fn execute(
         },
     )?;
 
-    if admission.reservation.hold
-        .held_usd_atoms
-        != MAKER_INITIAL_HOLD
-    {
-        return Err(
-            invalid(
-                "initial reservation mismatch",
-            )
-            .into(),
-        );
+    if admission.reservation.hold.held_usd_atoms != MAKER_INITIAL_HOLD {
+        return Err(invalid("initial reservation mismatch").into());
     }
 
-    println!(
-        "Sequence 2 risk approval: PASSED",
-    );
+    println!("Sequence 2 risk approval: PASSED",);
 
-    println!(
-        "Initial reservation: $9.09",
-    );
+    println!("Initial reservation: $9.09",);
 
     send(
         &mut maker.paper,
@@ -441,33 +271,23 @@ pub fn execute(
         maker_role,
     )?;
 
-    verify_maker_working(
-        &maker.messages(),
-    )?;
+    verify_maker_working(&maker.messages())?;
 
     // Admit the synthetic seller using its own
     // separately funded paper portfolio.
     //
     // Avoid borrowing the entire ClientStore while
     // its TCP session borrows the identifier journal.
-    let seller_now =
-        unix_millis()? / 1_000;
+    let seller_now = unix_millis()? / 1_000;
 
-    let seller_market =
-        independent_market(
-            taker.ids.scope(),
-            1,
-            seller_now,
-        )?;
+    let seller_market = independent_market(taker.ids.scope(), 1, seller_now)?;
 
     riskrt_planck::admit_registered(
         &mut taker.paper,
         &taker.registry,
         &taker.reports,
         WIRE_ID,
-        taker_role.correlation(
-            seller_now,
-        )?,
+        taker_role.correlation(seller_now)?,
         seller_market,
         seller_now,
     )?;
@@ -501,35 +321,19 @@ pub fn execute(
         maker_role,
     )?;
 
-    let trade = verify_match(
-        &maker.messages(),
-        &taker.messages(),
-    )?;
+    let trade = verify_match(&maker.messages(), &taker.messages())?;
 
-    println!(
-        "Actual Planck match: {}",
-        trade.match_id,
-    );
+    println!("Actual Planck match: {}", trade.match_id,);
 
-    let partial =
-        maker.paper.status()?;
+    let partial = maker.paper.status()?;
 
-    if partial.ledger.cash_usd_atoms
-        != INITIAL_CASH - TRADE_QUOTE
-        || partial.ledger.held_usd_atoms
-            != MAKER_PARTIAL_HOLD
+    if partial.ledger.cash_usd_atoms != INITIAL_CASH - TRADE_QUOTE
+        || partial.ledger.held_usd_atoms != MAKER_PARTIAL_HOLD
     {
-        return Err(
-            invalid(
-                "partial-fill accounting mismatch",
-            )
-            .into(),
-        );
+        return Err(invalid("partial-fill accounting mismatch").into());
     }
 
-    println!(
-        "Partial fill accounting: PASSED",
-    );
+    println!("Partial fill accounting: PASSED",);
 
     let cancel = CancelPlan::prepare(
         &maker.claims,
@@ -539,11 +343,9 @@ pub fn execute(
         10_000,
     )?;
 
-    let confirmation =
-        cancel.confirmation();
+    let confirmation = cancel.confirmation();
 
-    let approved =
-        cancel.approve(&confirmation)?;
+    let approved = cancel.approve(&confirmation)?;
 
     let result = cancel_working(
         &maker.paper,
@@ -559,29 +361,14 @@ pub fn execute(
         approved,
     )?;
 
-    if result.outcome
-        != PaperWriteOutcome::WriteCompleted
-    {
-        return Err(
-            invalid(
-                "cancellation write incomplete",
-            )
-            .into(),
-        );
+    if result.outcome != PaperWriteOutcome::WriteCompleted {
+        return Err(invalid("cancellation write incomplete").into());
     }
 
     result.persistence?;
 
-    if maker.paper.status()?
-        .ledger.held_usd_atoms
-        != MAKER_PARTIAL_HOLD
-    {
-        return Err(
-            invalid(
-                "hold released before confirmation",
-            )
-            .into(),
-        );
+    if maker.paper.status()?.ledger.held_usd_atoms != MAKER_PARTIAL_HOLD {
+        return Err(invalid("hold released before confirmation").into());
     }
 
     observe(
@@ -601,76 +388,39 @@ pub fn execute(
 
     drop(taker_session);
 
-    let receipt = completed_receipt(
-        &maker,
-        &taker,
-        &proposal,
-    )?;
+    let receipt = completed_receipt(&maker, &taker, &proposal)?;
 
-    write_json(
-        &input.state_dir.join(
-            "executed.json",
-        ),
-        &receipt,
-    )?;
+    write_json(&input.state_dir.join("executed.json"), &receipt)?;
 
-    println!(
-        "Sequence 2 terminal reconciliation: PASSED",
-    );
+    println!("Sequence 2 terminal reconciliation: PASSED",);
 
-    println!(
-        "Buyer settled cash: $6.40",
-    );
+    println!("Buyer settled cash: $6.40",);
 
-    println!(
-        "Buyer BTC atoms: 4000",
-    );
+    println!("Buyer BTC atoms: 4000",);
 
-    println!(
-        "Buyer remaining hold: $0.00",
-    );
+    println!("Buyer remaining hold: $0.00",);
 
     Ok(())
 }
 
-pub fn recover(
-    input: &LabInput,
-) -> LabResult<()> {
-    let proposal =
-        load_proposal(input, 2)?;
+pub fn recover(input: &LabInput) -> LabResult<()> {
+    let proposal = load_proposal(input, 2)?;
 
-    let next =
-        load_proposal(input, 7)?;
+    let next = load_proposal(input, 7)?;
 
-    if proposal.proposal_id()
-        == next.proposal_id()
-    {
-        return Err(
-            invalid(
-                "proposal identity collision",
-            )
-            .into(),
-        );
+    if proposal.proposal_id() == next.proposal_id() {
+        return Err(invalid("proposal identity collision").into());
     }
 
-    let maker_role =
-        Role::Maker(&proposal);
+    let maker_role = Role::Maker(&proposal);
 
-    let mut maker = ClientStore::recover(
-        &input.state_dir,
-        maker_role,
-    )?;
+    let mut maker = ClientStore::recover(&input.state_dir, maker_role)?;
 
-    let mut taker = ClientStore::recover(
-        &input.state_dir,
-        Role::Taker,
-    )?;
+    let mut taker = ClientStore::recover(&input.state_dir, Role::Taker)?;
 
-    let maker_before =
-        maker.paper.status()?;
+    let maker_before = maker.paper.status()?;
 
-    let taker_before =
-        taker.paper.status()?;
+    let taker_before = taker.paper.status()?;
 
     // Idempotent reconciliation of historical
     // execution and terminal evidence.
@@ -692,80 +442,41 @@ pub fn recover(
         report_clock(),
     )?;
 
-    if maker.paper.status()? != maker_before
-        || taker.paper.status()? != taker_before
-    {
-        return Err(
-            invalid(
-                "historical evidence changed risk state",
-            )
-            .into(),
-        );
+    if maker.paper.status()? != maker_before || taker.paper.status()? != taker_before {
+        return Err(invalid("historical evidence changed risk state").into());
     }
 
-    let recovered = completed_receipt(
-        &maker,
-        &taker,
-        &proposal,
-    )?;
+    let recovered = completed_receipt(&maker, &taker, &proposal)?;
 
     let original: Value =
-        serde_json::from_str(
-            &fs::read_to_string(
-                input.state_dir.join(
-                    "executed.json",
-                ),
-            )?,
-        )?;
+        serde_json::from_str(&fs::read_to_string(input.state_dir.join("executed.json"))?)?;
 
     if recovered != original {
-        return Err(
-            invalid(
-                "recovered receipt mismatch",
-            )
-            .into(),
-        );
+        return Err(invalid("recovered receipt mismatch").into());
     }
 
     let mut maker_session = connect(
         input.endpoint,
         &maker.ids,
-        Some(
-            maker.reports.checkpoint(),
-        ),
+        Some(maker.reports.checkpoint()),
         input.tokens[0],
     )?;
 
     let mut taker_session = connect(
         input.endpoint,
         &taker.ids,
-        Some(
-            taker.reports.checkpoint(),
-        ),
+        Some(taker.reports.checkpoint()),
         input.tokens[1],
     )?;
 
-    require_ready(
-        &maker_session,
-        WIRE_ID,
-    )?;
+    require_ready(&maker_session, WIRE_ID)?;
 
-    require_ready(
-        &taker_session,
-        WIRE_ID,
-    )?;
+    require_ready(&taker_session, WIRE_ID)?;
 
-    if maker_session.checkpoint()
-        != maker.reports.checkpoint()
-        || taker_session.checkpoint()
-            != taker.reports.checkpoint()
+    if maker_session.checkpoint() != maker.reports.checkpoint()
+        || taker_session.checkpoint() != taker.reports.checkpoint()
     {
-        return Err(
-            invalid(
-                "recovered checkpoint mismatch",
-            )
-            .into(),
-        );
+        return Err(invalid("recovered checkpoint mismatch").into());
     }
 
     maker_session.close();
@@ -776,117 +487,70 @@ pub fn recover(
 
     drop(taker_session);
 
-    println!(
-        "Duplicate reconciliation: PASSED",
-    );
+    println!("Duplicate reconciliation: PASSED",);
 
-    println!(
-        "Independent recovery receipt: PASSED",
-    );
+    println!("Independent recovery receipt: PASSED",);
 
-    write_json(
-        &input.state_dir.join(
-            "recovered.json",
-        ),
-        &recovered,
-    )?;
+    write_json(&input.state_dir.join("recovered.json"), &recovered)?;
 
     // Allocate a distinct order identity for the next
     // candidate, but do not create any send claim.
-    let next_wire =
-        register_next(
-            &mut maker,
-            &next,
-        )?;
+    let next_wire = register_next(&mut maker, &next)?;
 
     if next_wire != 2 {
-        return Err(
-            invalid(
-                "unexpected next client order ID",
-            )
-            .into(),
-        );
+        return Err(invalid("unexpected next client order ID").into());
     }
 
-    let now =
-        unix_millis()? / 1_000;
+    let now = unix_millis()? / 1_000;
 
-    let scope =
-        maker.ids.scope().clone();
+    let scope = maker.ids.scope().clone();
 
-    let market =
-        independent_market(
-            &scope,
-            102,
-            now,
-        )?;
+    let market = independent_market(&scope, 102, now)?;
 
-    let decision =
-        review_registered_day(
-            &mut maker.paper,
-            &maker.registry,
-            &maker.reports,
-            &next,
-            market,
-            ReplayReview {
-                expected_scope: &scope,
+    let decision = review_registered_day(
+        &mut maker.paper,
+        &maker.registry,
+        &maker.reports,
+        &next,
+        market,
+        ReplayReview {
+            expected_scope: &scope,
 
-                wire_client_id: next_wire,
+            wire_client_id: next_wire,
 
-                expected_symbol_id: SYMBOL_ID,
+            expected_symbol_id: SYMBOL_ID,
 
-                replay_now_ns:
-                    next.created_at_ns(),
+            replay_now_ns: next.created_at_ns(),
 
-                wall_now_seconds: now,
+            wall_now_seconds: now,
 
-                clock: report_clock(),
+            clock: report_clock(),
 
-                max_fee_usd_atoms: MAKER_FEE,
-            },
-        );
+            max_fee_usd_atoms: MAKER_FEE,
+        },
+    );
 
     match decision {
-        Err(DiracError::Integration(
-            IntegrationError::Paper(
-                PaperError::Risk(
-                    Reject::InsufficientUsd,
-                ),
-            ),
-        )) => {}
+        Err(DiracError::Integration(IntegrationError::Paper(PaperError::Risk(
+            Reject::InsufficientUsd,
+        )))) => {}
 
-        Err(DiracError::Paper(
-            PaperError::Risk(
-                Reject::InsufficientUsd,
-            ),
-        )) => {}
+        Err(DiracError::Paper(PaperError::Risk(Reject::InsufficientUsd))) => {}
 
         other => {
-            return Err(
-                std::io::Error::other(
-                    format!(
-                        "unexpected sequence 7 decision: {other:?}",
-                    ),
-                )
-                .into(),
-            );
+            return Err(std::io::Error::other(format!(
+                "unexpected sequence 7 decision: {other:?}",
+            ))
+            .into());
         }
     }
 
     if maker.claims.is_claimed(next_wire)
         || maker.claims.len() != 1
-        || maker.paper.approval(
-            &next.approval_id(),
-        )?
-        .is_some()
+        || maker.paper.approval(&next.approval_id())?.is_some()
         || maker.paper.status()? != maker_before
     {
-        return Err(
-            invalid(
-                "rejected proposal changed risk or execution state",
-            )
-            .into(),
-        );
+        return Err(invalid("rejected proposal changed risk or execution state").into());
     }
 
     let rejection = json!({
@@ -929,27 +593,17 @@ pub fn recover(
     });
 
     write_json(
-        &input.state_dir.join(
-            "sequence-7-decision.json",
-        ),
+        &input.state_dir.join("sequence-7-decision.json"),
         &rejection,
     )?;
 
-    println!(
-        "Sequence 7 fresh review: REJECTED",
-    );
+    println!("Sequence 7 fresh review: REJECTED",);
 
-    println!(
-        "Reason: InsufficientUsd",
-    );
+    println!("Reason: InsufficientUsd",);
 
-    println!(
-        "Rejected proposal transmission: NONE",
-    );
+    println!("Rejected proposal transmission: NONE",);
 
-    println!(
-        "DIRAC RISK INTEGRATION PASSED",
-    );
+    println!("DIRAC RISK INTEGRATION PASSED",);
 
     Ok(())
 }

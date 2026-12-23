@@ -6,6 +6,7 @@ mod fixture;
 #[path = "risk_lab/input.rs"]
 mod input;
 
+#[allow(dead_code)]
 #[path = "risk_lab/store.rs"]
 mod store;
 
@@ -30,46 +31,29 @@ use std::path::Path;
 use input::{LabInput, Mode};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> =
-        std::env::args()
-            .skip(1)
-            .collect();
+    let args: Vec<String> = std::env::args().skip(1).collect();
 
     // Explicit fixture production, separate from
     // the risk approval and execution paths.
-    if let [command, directory] =
-        args.as_slice()
+    if let [command, directory] = args.as_slice()
         && command == "fixture"
     {
-        fixture::write_artifacts(
-            Path::new(directory),
-        )?;
+        fixture::write_artifacts(Path::new(directory))?;
 
-        println!(
-            "Dirac sequence 2 and 7 artifacts generated."
-        );
+        println!("Dirac sequence 2 and 7 artifacts generated.");
 
-        println!(
-            "No risk approval or order transmitted."
-        );
+        println!("No risk approval or order transmitted.");
 
         return Ok(());
     }
 
     let mut tokens = String::new();
 
-    io::stdin()
-        .take(129)
-        .read_to_string(&mut tokens)?;
+    io::stdin().take(129).read_to_string(&mut tokens)?;
 
-    let input = LabInput::parse(
-        args,
-        &tokens,
-    )?;
+    let input = LabInput::parse(args, &tokens)?;
 
-    println!(
-        "Dirac / riskrt / Pauli / Planck integration"
-    );
+    println!("Dirac / riskrt / Pauli / Planck integration");
 
     match input.mode {
         Mode::Execute => {
@@ -81,13 +65,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    println!(
-        "Paper-only experiment complete."
-    );
+    println!("Paper-only experiment complete.");
 
-    println!(
-        "No Coinbase order was transmitted."
-    );
+    println!("No Coinbase order was transmitted.");
 
     Ok(())
 }

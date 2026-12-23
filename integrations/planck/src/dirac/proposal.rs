@@ -4,29 +4,21 @@
 //! The new identity binds an explicitly selected DAY
 //! instruction to that reproduced research artifact.
 
-use dirac_paper_proposal::{
-    PaperHandoff, PaperProposal,
-};
+use dirac_paper_proposal::{PaperHandoff, PaperProposal};
 
 use serde::Deserialize;
 
 use sha2::{Digest, Sha256};
 
-use super::{
-    DiracError, DiracResult,
-};
+use super::{DiracError, DiracResult};
 
-pub const DAY_SCHEMA: &str =
-    "dirac-planck-day-limit-v1";
+pub const DAY_SCHEMA: &str = "dirac-planck-day-limit-v1";
 
-const LEGACY_SCHEMA: &str =
-    "dirac-paper-handoff-v1";
+const LEGACY_SCHEMA: &str = "dirac-paper-handoff-v1";
 
-const DAY_INSTRUCTION: &str =
-    "day-limit";
+const DAY_INSTRUCTION: &str = "day-limit";
 
-const MAX_ENVELOPE_BYTES: usize =
-    8 * 1024 * 1024;
+const MAX_ENVELOPE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct SchemaProbe {
@@ -56,29 +48,22 @@ pub struct DayProposal {
 
 fn valid_digest(value: &str) -> bool {
     value.len() == 64
-        && value.bytes().all(|byte| {
-            byte.is_ascii_digit()
-                || matches!(byte, b'a'..=b'f')
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
 fn put_text(hash: &mut Sha256, text: &str) {
-    hash.update(
-        (text.len() as u64).to_be_bytes(),
-    );
+    hash.update((text.len() as u64).to_be_bytes());
 
     hash.update(text.as_bytes());
 }
 
 /// Distinct identity for the explicitly selected
 /// Planck DAY-limit proposal.
-pub fn day_proposal_id(
-    origin_id: &str,
-) -> DiracResult<String> {
+pub fn day_proposal_id(origin_id: &str) -> DiracResult<String> {
     if !valid_digest(origin_id) {
-        return Err(
-            DiracError::InvalidIdentity,
-        );
+        return Err(DiracError::InvalidIdentity);
     }
 
     let mut hash = Sha256::new();
@@ -89,10 +74,7 @@ pub fn day_proposal_id(
 
     put_text(&mut hash, origin_id);
 
-    Ok(format!(
-        "{:x}",
-        hash.finalize(),
-    ))
+    Ok(format!("{:x}", hash.finalize(),))
 }
 
 /// Reproduce and validate a versioned DAY artifact.
@@ -104,63 +86,37 @@ pub fn read_day_proposal(
     expected_run: &str,
     expected_account: &str,
 ) -> DiracResult<DayProposal> {
-    if text.is_empty()
-        || text.len() > MAX_ENVELOPE_BYTES
-    {
-        return Err(
-            DiracError::InvalidDocument,
-        );
+    if text.is_empty() || text.len() > MAX_ENVELOPE_BYTES {
+        return Err(DiracError::InvalidDocument);
     }
 
-    let probe: SchemaProbe =
-        serde_json::from_str(text)
-            .map_err(|_| {
-                DiracError::InvalidDocument
-            })?;
+    let probe: SchemaProbe = serde_json::from_str(text).map_err(|_| DiracError::InvalidDocument)?;
 
     if probe.schema == LEGACY_SCHEMA {
-        return Err(
-            DiracError::UnsupportedInstruction,
-        );
+        return Err(DiracError::UnsupportedInstruction);
     }
 
     if probe.schema != DAY_SCHEMA {
-        return Err(
-            DiracError::UnsupportedSchema,
-        );
+        return Err(DiracError::UnsupportedSchema);
     }
 
     let document: DayDocument =
-        serde_json::from_str(text)
-            .map_err(|_| {
-                DiracError::InvalidDocument
-            })?;
+        serde_json::from_str(text).map_err(|_| DiracError::InvalidDocument)?;
 
-    if document.schema != DAY_SCHEMA
-        || document.instruction != DAY_INSTRUCTION
-    {
-        return Err(
-            DiracError::UnsupportedInstruction,
-        );
+    if document.schema != DAY_SCHEMA || document.instruction != DAY_INSTRUCTION {
+        return Err(DiracError::UnsupportedInstruction);
     }
 
-    let handoff = PaperHandoff::from_json(
-        &document.source_handoff_json,
-    )?;
+    let handoff = PaperHandoff::from_json(&document.source_handoff_json)?;
 
-    let origin = handoff.reproduce_for(
-        expected_run,
-        expected_account,
-    )?;
+    let origin = handoff.reproduce_for(expected_run, expected_account)?;
 
     if origin.environment() != "paper"
         || origin.execution_venue() != "planck"
         || origin.side() != "buy"
         || origin.instruction() != "post-only-gtc"
     {
-        return Err(
-            DiracError::UnsupportedInstruction,
-        );
+        return Err(DiracError::UnsupportedInstruction);
     }
 
     let source = origin.source();
@@ -170,40 +126,26 @@ pub fn read_day_proposal(
     if instrument.id != "CRYPTO:SPOT:BTC:USD"
         || instrument.base_asset != "BTC"
         || instrument.quote_asset != "USD"
-        || instrument.base_atoms_per_unit
-            != 100_000_000
+        || instrument.base_atoms_per_unit != 100_000_000
         || instrument.quote_atoms_per_unit != 100
         || instrument.base_atoms_per_lot != 1
         || instrument.price_tick_quote_atoms != 1
         || source.instrument_spec_version != 1
     {
-        return Err(
-            DiracError::UnsupportedInstrument,
-        );
+        return Err(DiracError::UnsupportedInstrument);
     }
 
-    let expected_id = day_proposal_id(
-        &origin.context().proposal_id,
-    )?;
+    let expected_id = day_proposal_id(&origin.context().proposal_id)?;
 
     if document.proposal_id != expected_id {
-        return Err(
-            DiracError::InvalidIdentity,
-        );
+        return Err(DiracError::InvalidIdentity);
     }
 
     let limit_ticks =
-        u64::try_from(origin.limit_price_ticks())
-            .map_err(|_| {
-                DiracError::UnsupportedInstrument
-            })?;
+        u64::try_from(origin.limit_price_ticks()).map_err(|_| DiracError::UnsupportedInstrument)?;
 
-    if limit_ticks == 0
-        || origin.quantity_lots() == 0
-    {
-        return Err(
-            DiracError::UnsupportedInstrument,
-        );
+    if limit_ticks == 0 || origin.quantity_lots() == 0 {
+        return Err(DiracError::UnsupportedInstrument);
     }
 
     Ok(DayProposal {
@@ -257,8 +199,7 @@ impl DayProposal {
     }
 
     pub fn spec_version(&self) -> u64 {
-        self.origin.source()
-            .instrument_spec_version
+        self.origin.source().instrument_spec_version
     }
 
     /// The complete DAY proposal digest fits Pauli's
@@ -268,9 +209,6 @@ impl DayProposal {
     }
 
     pub fn approval_id(&self) -> String {
-        format!(
-            "risk-dirac-{}",
-            self.proposal_id(),
-        )
+        format!("risk-dirac-{}", self.proposal_id(),)
     }
 }
