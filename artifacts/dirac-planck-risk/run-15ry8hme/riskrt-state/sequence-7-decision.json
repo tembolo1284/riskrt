@@ -1,0 +1,14 @@
+{
+  "available_usd_atoms": "6400000000000000000",
+  "client_order_id": "fb668c06879e8add44159eb608f932d42b7f01695ba3fb439c269ad87d2003ce",
+  "origin_proposal_id": "bccd1d1b0d68b4d54648ba307ab96842fb97165830c43a019cda782122d59839",
+  "proposal_id": "fb668c06879e8add44159eb608f932d42b7f01695ba3fb439c269ad87d2003ce",
+  "reason": "InsufficientUsd",
+  "risk_decision": "rejected",
+  "risk_state_unchanged": true,
+  "send_claim_created": false,
+  "source_sequence": 7,
+  "submission_claim_count": 1,
+  "submission_transmitted": false,
+  "wire_client_id": 2
+}

@@ -1,0 +1,46 @@
+{
+  "schema": "dirac-paper-handoff-v1",
+  "environment": "paper",
+  "venue": "planck",
+  "purpose": "controlled-scenario",
+  "instruction": "post-only-gtc",
+  "side": "buy",
+  "input_mode": "recorded-replay",
+  "model_version": "controlled-spot-buy-v1",
+  "scope": {
+    "run_id": "paper-run-001",
+    "account_id": "paper-account-001"
+  },
+  "source": {
+    "dataset_id": "paper-quotes-v1",
+    "dataset_sha256": "096c709cd7d285ab0bff09d4b7c8ad7e822bb7ee9085b5b1f5ae3f7deeffd602",
+    "source_venue": "synthetic-planck-fixture",
+    "stream_id": "btc-usd-book",
+    "generation": "fixture-generation-1",
+    "instrument_spec_version": "1",
+    "instrument": {
+      "id": "CRYPTO:SPOT:BTC:USD",
+      "base_asset": "BTC",
+      "quote_asset": "USD",
+      "kind": "spot",
+      "base_atoms_per_unit": "100000000",
+      "quote_atoms_per_unit": "100",
+      "base_atoms_per_lot": "1",
+      "price_tick_quote_atoms": "1"
+    }
+  },
+  "configuration": {
+    "quantity_lots": "10000",
+    "bid_offset_ticks": "0",
+    "max_spread_ticks": "2",
+    "max_receive_delay_ns": "1000000000",
+    "proposal_ttl_ns": "5000000000"
+  },
+  "selected_sequence": "2",
+  "proposal_id": "c13970d8fcc17ccd9d5400f86ee2d54a871ce83d19cf7a237285d836e95ac4ee",
+  "quantity_lots": "10000",
+  "limit_price_ticks": "9000000",
+  "created_at_ns": "1704067201001000000",
+  "valid_until_ns": "1704067206001000000",
+  "recorded_csv": "sequence,source_timestamp_ns,received_at_ns,bid_ticks,ask_ticks,bid_lots,ask_lots,state\n1,1704067200000000000,1704067200001000000,9000000,9000001,10000,10000,recovering\n2,1704067201000000000,1704067201001000000,9000000,9000001,10000,10000,replaying\n3,1704067202000000000,1704067202001000000,9000000,9000010,10000,10000,replaying\n4,1704067203000000000,1704067203001000000,9000000,9000001,10000,10000,stale\n5,1704067204000000000,1704067204001000000,9000000,9000001,10000,10000,disconnected\n6,1704067205000000000,1704067207000000000,9000000,9000001,10000,10000,replaying\n7,1704067208000000000,1704067208001000000,9000000,9000001,10000,10000,replaying\n"
+}

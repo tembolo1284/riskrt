@@ -1,0 +1,12 @@
+{
+  "mode": "dirac-riskrt-planck-paper",
+  "status": "passed",
+  "endpoint": "127.0.0.1:45995",
+  "execute_exit": 0,
+  "recover_exit": 0,
+  "receipt_match": true,
+  "sequence_7_rejected": true,
+  "venue_clean_shutdown": true,
+  "venue_exit": 0,
+  "live_trading": false
+}

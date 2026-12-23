@@ -1,0 +1,21 @@
+Dirac / riskrt / Pauli / Planck integration
+Dirac reproduction: PASSED
+Original proposal: c13970d8fcc17ccd9d5400f86ee2d54a871ce83d19cf7a237285d836e95ac4ee
+DAY proposal: 236715e26a5a77a97836cfeaca6a331cd72d5ca4ea225d4e5cac2d8c60dda072
+Sequence 2 risk approval: PASSED
+Initial reservation: $9.09
+maker durable risk consumption and send: PASSED
+maker report 1: OrderAccepted(OrderAccepted { client_order_id: 1, order_id: 16777216, timestamp: 1798067881333953499 })
+taker durable risk consumption and send: PASSED
+taker report 1: OrderAccepted(OrderAccepted { client_order_id: 1, order_id: 33554433, timestamp: 1798067881348978566 })
+taker report 2: Executed(Executed { liquidity: Taker, order_id: 33554433, match_id: 1, price: 9000000, qty: 4000, leaves: 0, timestamp: 1798067881348978566 })
+maker report 2: Executed(Executed { liquidity: Maker, order_id: 16777216, match_id: 1, price: 9000000, qty: 4000, leaves: 6000, timestamp: 1798067881348978566 })
+Actual Planck match: 1
+Partial fill accounting: PASSED
+maker report 3: Canceled(Canceled { reason: UserRequested, order_id: 16777216, qty: 6000, timestamp: 1798067881370734469 })
+Sequence 2 terminal reconciliation: PASSED
+Buyer settled cash: $6.40
+Buyer BTC atoms: 4000
+Buyer remaining hold: $0.00
+Paper-only experiment complete.
+No Coinbase order was transmitted.
