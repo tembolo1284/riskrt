@@ -235,7 +235,7 @@ pub fn execute(input: &LabInput) -> LabResult<()> {
 
             expected_symbol_id: SYMBOL_ID,
 
-            replay_now_ns: proposal.created_at_ns(),
+            replay_now_ns: 1_704_067_201_001_000_000,
 
             wall_now_seconds: now,
 
@@ -520,7 +520,7 @@ pub fn recover(input: &LabInput) -> LabResult<()> {
 
             expected_symbol_id: SYMBOL_ID,
 
-            replay_now_ns: next.created_at_ns(),
+            replay_now_ns: 1_704_067_208_001_000_000,
 
             wall_now_seconds: now,
 
