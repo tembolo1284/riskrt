@@ -1,0 +1,41 @@
+{
+  "account_id": "paper-account-001",
+  "approval_issued": false,
+  "instruction": "limit-day",
+  "live_trading": false,
+  "mode": "dirac-native-day-intake",
+  "post_only": false,
+  "proposals": [
+    {
+      "instrument": "CRYPTO:SPOT:BTC:USD",
+      "limit_ticks": 9000000,
+      "lots": 10000,
+      "modeled_wall_ttl_seconds": 5,
+      "origin_id": "c13970d8fcc17ccd9d5400f86ee2d54a871ce83d19cf7a237285d836e95ac4ee",
+      "proposal_id": "7879b57e2b2a8465ee6f405f01ef6bb96eeb917932f358025b27b2f014933310",
+      "replay_now_ns": 1704067201001000000,
+      "sequence": 2,
+      "sha256": "0f527afc02ad47bd39a934baa8b1e13166064c0f6815c27462904168e107c131",
+      "spec_version": 1,
+      "valid_until_ns": 1704067206001000000
+    },
+    {
+      "instrument": "CRYPTO:SPOT:BTC:USD",
+      "limit_ticks": 9000000,
+      "lots": 10000,
+      "modeled_wall_ttl_seconds": 5,
+      "origin_id": "bccd1d1b0d68b4d54648ba307ab96842fb97165830c43a019cda782122d59839",
+      "proposal_id": "0f31350bbd4125fcfd67a94113ea8a2cb91c93d0e5c79cd8795f34a64e725b03",
+      "replay_now_ns": 1704067208001000000,
+      "sequence": 7,
+      "sha256": "cdb0305b54b7d3d60f4f8655c6793015cffdcc7c562a2183f75d15f3f9473574",
+      "spec_version": 1,
+      "valid_until_ns": 1704067213001000000
+    }
+  ],
+  "reservation_created": false,
+  "run_id": "paper-run-001",
+  "schema": "dirac-paper-day-handoff-v2",
+  "status": "passed",
+  "submission_transmitted": false
+}
