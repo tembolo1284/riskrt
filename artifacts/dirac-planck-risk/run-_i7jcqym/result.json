@@ -1,0 +1,15 @@
+{
+  "mode": "dirac-native-day-intake",
+  "source": "external",
+  "status": "failed",
+  "intake_passed": false,
+  "live_trading": false,
+  "endpoint": null,
+  "execute_exit": null,
+  "recover_exit": null,
+  "receipt_match": false,
+  "sequence_7_rejected": false,
+  "venue_clean_shutdown": false,
+  "venue_exit": null,
+  "error": "Command '['/home/paullopez/rust-workspace/riskrt/integrations/planck/target/debug/examples/dirac_gate1', '/home/paullopez/rust-workspace/riskrt/artifacts/dirac-planck-risk/run-_i7jcqym/day-sequence-2.json', '/home/paullopez/rust-workspace/riskrt/artifacts/dirac-planck-risk/run-_i7jcqym/day-sequence-7.json', '1704067201001000000', '1704067208001000000']' returned non-zero exit status 1."
+}

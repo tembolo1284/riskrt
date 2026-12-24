@@ -1,21 +1,39 @@
-# riskrt cryptocurrency development roadmap
+# riskrt Cryptocurrency Development Roadmap
 
 Last updated: 2026-12-24
+Development session: Part 1 closeout / Part 2 preparation
+Ecosystem integration design: Revision 0.5
+
+Cross-project priorities are governed by the canonical
+integration design maintained in Faraday.
+
+The cryptocurrency development phases in this document
+are distinct from the ecosystem integration gates.
 
 ## 1. Mission
 
 Develop riskrt into a deterministic, real-time,
-multi-asset portfolio risk engine supporting
-traditional financial instruments and cryptocurrency
-markets.
+multi-asset portfolio risk engine supporting traditional
+financial instruments and cryptocurrency markets.
 
-riskrt is responsible for independently assessing
-portfolio risk, enforcing risk limits, reserving
-resources, issuing bounded execution approvals,
-and reconciling authoritative execution evidence.
+riskrt is responsible for:
 
-Strategy generation and execution transport remain
-outside the core risk engine.
+- Independent portfolio risk assessment.
+- Pre-trade risk limit enforcement.
+- Durable resource reservations.
+- Bounded, single-use execution approvals.
+- Portfolio accounting and reconciliation.
+- Exposure and sensitivity aggregation.
+- Scenario analysis.
+- Continuous risk publication.
+- Deterministic recovery.
+
+Strategy generation, venue execution transport and
+instrument valuation remain separate responsibilities.
+
+riskrt must support the existing fixed-income
+infrastructure while expanding into cryptocurrency,
+derivatives and eventually additional asset classes.
 
 ## 2. Architectural principles
 
@@ -29,22 +47,34 @@ outside the core risk engine.
 - Single-use execution approvals.
 - Explicit approval expiration.
 - Bounded resource consumption.
+- Single-writer ownership of durable account state.
 - No silent reconciliation failures.
 - Separation of analytics from execution authority.
 - Separation of paper and live trading environments.
 - Explicit support for partial and uncertain execution.
+- Stable economic identities across verified recovery.
+- No automatic repetition of ambiguous submissions.
 
-## 3. Development status
+Research proposals, market observations and valuation
+results do not independently authorize execution.
+
+Unknown execution outcomes retain their relevant holds
+until authoritative reconciliation resolves them.
+
+## 3. Current development status
 
 Status definitions:
 
-- Validated: implementation and reported integration
-  or local regression validation completed.
+- Validated: implementation and reported local or
+  integration validation completed.
 
 - Implemented: functionality delivered, with final
-  local regression confirmation still outstanding.
+  regression confirmation still outstanding.
 
-- Next: prioritized for the upcoming development batch.
+- Active: current ecosystem integration priority.
+
+- Parked: deferred until a required integration
+  milestone is complete.
 
 - Planned: future development.
 
@@ -52,14 +82,14 @@ Status definitions:
 |---|---|---|
 | 1 | Spot pre-trade risk and approval issuance | Validated |
 | 2 | Durable spot reservations and accounting | Validated |
-| 3 | Dirac-Pauli-Planck paper integration | Validated |
+| 3 | Dirac-Pauli-Planck paper integration | Validated baseline; integration expanding |
 | 4 | Combined spot and linear futures exposure | Validated |
 | 5 | Basis stress and indicative margin | Validated |
 | 6 | Multi-leg fill endpoint risk | Validated |
 | 7 | Funding and financing forecasts | Implemented |
 | 8A | Stressed collateral adequacy | Implemented |
-| 8B | Cash and collateral reservation model | Next |
-| 9 | Durable multi-leg approval issuance | Next |
+| 8B | Cash and collateral reservation model | Parked until after Gate 3 |
+| 9 | Durable multi-leg approval issuance | Parked until after Gate 3 |
 | 10 | Partial-fill hedge completion and recovery | Planned |
 | 11 | Realized funding and settlement accounting | Planned |
 | 12 | Options and volatility risk | Planned |
@@ -72,7 +102,7 @@ Status definitions:
 
 ### Phase 1: Spot pre-trade risk
 
-Supported initial products:
+Supported products:
 
 - BTC/USD.
 - ETH/USD.
@@ -81,11 +111,10 @@ Supported initial products:
 Capabilities:
 
 - Exact quantity and price normalization.
-- Maximum order quantity.
-- Maximum order notional.
+- Maximum order quantity and notional.
 - Per-asset exposure limits.
 - Aggregate gross exposure limits.
-- Cash and inventory checks.
+- Cash and inventory sufficiency.
 - Fee buffers.
 - Price collars.
 - Market evidence freshness.
@@ -96,8 +125,7 @@ Capabilities:
 
 Capabilities:
 
-- Cash reservations.
-- Inventory reservations.
+- Cash and inventory reservations.
 - Single-use approval consumption.
 - Partial-fill accounting.
 - Execution identity binding.
@@ -110,13 +138,18 @@ Capabilities:
 
 ### Phase 3: Cross-system paper integration
 
-Integrate:
+Execution workflow:
 
-    Dirac -> riskrt -> Pauli -> Planck
+    Dirac
+      -> riskrt
+      -> Pauli
+      -> Planck
+      -> reconciliation
+      -> portfolio ledger
 
 Responsibilities:
 
-- Dirac produces reproducible paper proposals.
+- Dirac produces reproducible research proposals.
 - riskrt independently evaluates and reserves risk.
 - Pauli binds execution to the approved intent.
 - Planck provides authoritative paper execution.
@@ -127,10 +160,18 @@ Requirements:
 - Preserve proposal identity and order instructions.
 - Reject incompatible instruction versions.
 - Bind exact quantity and price units.
-- Reject duplicate order transmission.
+- Reject duplicate transmission.
 - Retain reservations during uncertain execution.
 - Verify terminal execution and cancellation evidence.
 - Reconcile portfolio balances after restart.
+
+The earlier combined paper laboratory passed.
+
+Native Dirac v2 intake has subsequently been
+implemented and functionally validated.
+
+Managed venue identity and verified venue restart
+continuity remain upcoming integration work.
 
 Paper integration is not live trading authorization.
 
@@ -165,7 +206,7 @@ Capabilities:
 - Gross maintenance margin estimates.
 - Collateral shortfall detection.
 
-Margin rates are explicitly configured assumptions,
+Margin rates remain explicitly configured assumptions,
 not authoritative venue margin rules.
 
 ### Phase 6: Multi-leg endpoint risk
@@ -180,8 +221,8 @@ Evaluate:
 Detect temporary unhedged exposure even when the
 completed package has zero net underlying delta.
 
-Endpoint analysis does not establish safety for
-every intermediate partial-fill combination.
+Endpoint analysis does not establish safety for every
+intermediate partial-fill combination.
 
 ### Phase 7: Funding and financing forecasts
 
@@ -215,45 +256,355 @@ Forecast funding credits and favorable unrealized
 P&L are not recognized as immediately available
 collateral.
 
-## 5. Upcoming development
+## 5. Ecosystem integration gates
 
-### Phase 8B: Cash and collateral reservation model
+Only one integration gate should be active at a time.
 
-Priority: Critical.
+Do not expand the reservation or accounting model
+while the existing cross-system execution and
+recovery contracts are being validated.
+
+### Gate 1: Native Dirac proposal intake
+
+Status: Functional acceptance passed.
+Final regression evidence to be confirmed.
+
+Validated on December 24, 2026.
+
+Native schema:
+
+    dirac-paper-day-handoff-v2
+
+Required instruction:
+
+    limit-day
+    post_only=false
+
+The riskrt reader uses Dirac's own DayHandoff decoder
+and reproduction API.
+
+The historical riskrt wrapper:
+
+    dirac-planck-day-limit-v1
+
+remains readable through a separate historical type.
+
+It cannot be converted into a new admissible native
+DAY proposal.
+
+The original v1 post-only GTC artifact remains valid
+research provenance where appropriate, but cannot be
+accepted as a standalone DAY execution instruction.
+
+Implemented boundaries:
+
+- Native proposal identity preservation.
+- Original research proposal identity preservation.
+- Strict run and account validation.
+- Exact instrument version validation.
+- Exact quantity and price validation.
+- Independent recorded replay clock.
+- Source and receipt freshness validation at review.
+- Exclusive proposal expiry.
+- Bounded paper authorization lifetime.
+- Maximum five whole seconds, rounded down.
+- Rejection of zero remaining authorization lifetime.
+- External-file ingestion without fixture fallback.
+- Read-only acceptance receipts.
+
+Native sequence 2 proposal ID:
+
+    7879b57e2b2a8465ee6f405f01ef6bb96eeb917932f358025b27b2f014933310
+
+Native sequence 7 proposal ID:
+
+    0f31350bbd4125fcfd67a94113ea8a2cb91c93d0e5c79cd8795f34a64e725b03
+
+Both native proposals represent:
+
+- BTC/USD.
+- Instrument specification version 1.
+- Quantity: 10,000 lots.
+- Base increment: one satoshi.
+- Quantity: 0.00010000 BTC.
+- Price: 9,000,000 ticks.
+- Price increment: one USD cent.
+- Limit price: $90,000.
+- Maximum principal: $9.00.
+
+Canonical artifacts:
+
+    dirac/fixtures/gate1/day-sequence-2.json
+    dirac/fixtures/gate1/day-sequence-7.json
+    dirac/fixtures/gate1/SHA256SUMS
+
+Supporting negative cases:
+
+    altered.json
+    expired.json
+    legacy-v1.json
+    negative-cases.json
+
+Positive acceptance runs:
+
+    run-yw8k1c31
+    run-qpwrnohy
+
+Both returned PASSED.
+
+Negative acceptance runs:
+
+    run-mk8nwyh8
+    run-_i7jcqym
+    run-jlvm1n7z
+    run-f0asq28n
+    run-ernaj696
+
+All five returned a nonzero result, as expected.
+
+The cases cover:
+
+- Altered economics.
+- Legacy instruction.
+- Missing artifact.
+- Expired proposal.
+- Stale proposal.
+
+The isolated development validation also passed all
+22 proposal-reader and replay tests and strict Clippy.
+
+The negative runner confirms refusal by exit status;
+inspect the corresponding error logs to verify the
+specific refusal reason.
+
+Formal closeout additionally records the full
+post-change integration regression suite and strict
+Clippy results.
+
+No venue submission, approval issuance or reservation
+creation occurs during the standalone intake test.
+
+The acceptance receipt is not an execution authority.
+
+### Gate 2: Managed local paper workflow
+
+Status: Next, following Gate 1 formal closeout.
+
+Participating repositories:
+
+- riskrt.
+- Pauli.
+- Faraday.
+- Planck only if a defect requires correction.
 
 Objectives:
 
-- Represent independently funded resource pools.
-- Separate spot USD cash from derivative collateral.
-- Represent settled cryptocurrency inventory.
-- Prevent double-budgeting of resources.
-- Reserve spot purchase cost and fees.
-- Reserve spot inventory for sell orders.
-- Reserve derivative collateral requirements.
-- Reserve funding and adverse variation buffers.
-- Support atomic package-level reservation.
-- Reject insufficient resources without partial holds.
+- Use unchanged native Dirac v2 artifacts.
+- Establish Faraday-managed pinned source checkouts.
+- Introduce a single composed-run manifest.
+- Use Planck managed venue identity.
+- Start the venue with a dedicated paper catalog.
+- Bind the actual account and venue instance.
+- Eliminate reliance on demonstration venue IDs.
+- Preserve distinct proposal, request and risk
+  fingerprints.
+- Establish history-keyed execution evidence.
+- Verify the independent replay clock at dispatch.
+- Validate risk approval expiry at dispatch.
+- Run isolated constrained and funded accounts.
+- Restart the execution client.
+- Redeliver fill and terminal evidence.
+- Confirm idempotent accounting and recovery.
+
+Paper catalog:
+
+    PLANCK-INSTRUMENTS 1
+    1 1 BTC-USD BTC USD 0.01 0.00000001 8999000 4096
+
+Initial execution scenario:
+
+- Sequence 2 requests 10,000 satoshis.
+- Maximum principal: $9.00.
+- Fee allowance: $0.09.
+- Initial reservation: $9.09.
+- Filled quantity: 4,000 satoshis.
+- Remaining quantity: 6,000 satoshis.
+- Actual execution cash: $3.60.
+- Simulated execution fee: zero.
+- Cancel and reconcile the remaining quantity.
+
+Expected accounting:
+
+| Checkpoint | Constrained | Funded |
+|---|---:|---:|
+| Initial USD | $10.00 | $100.00 |
+| Initial reservation | $9.09 | $9.09 |
+| Free after reservation | $0.91 | $90.91 |
+| Cash after partial fill | $6.40 | $96.40 |
+| Remaining hold | $5.49 | $5.49 |
+| Free after terminal cancellation | $6.40 | $96.40 |
+| BTC acquired | 0.00004000 | 0.00004000 |
+| Sequence 7 decision | InsufficientUsd | Approve |
+| Free after sequence 7 decision | $6.40 | $87.31 |
+
+The funded sequence 7 approval must be distinct.
+
+Expire or release its reservation, returning the
+funded account to $96.40 free USD.
+
+Do not transmit a second order in this acceptance run.
+
+The seller begins with $10.00 and 4,000 satoshis.
+The seller ends with $13.60 and no BTC.
+
+Acceptance requires cash and inventory conservation,
+identical replay receipts, no duplicate economic
+postings and no duplicate sends.
+
+### Gate 3: Managed venue restart
+
+Status: Planned after Gate 2.
+
+Participating repositories:
+
+- Planck.
+- Pauli.
+- riskrt.
+- Faraday.
+
+Objectives:
+
+- Stable economic identity across venue generations.
+- Verified venue history continuation.
+- Distinguish login epoch from economic history.
+- Stable order, match and retained report identities
+  across verified managed resume.
+- Out-of-band continuation evidence.
+- Replay comparison with existing execution journal.
+- Reject conflicting histories.
+- Exact-once ledger application.
+- Retain uncertain holds until terminal evidence.
+
+Acceptance cases:
+
+3A. Restart after explicit cancellation.
+
+Expected:
+
+- Replay only.
+- No new posting.
+- No new send.
+- No duplicate release.
+
+3B. Restart with remaining open quantity.
+
+Run both clean shutdown and forced termination.
+
+Expected:
+
+- One $3.60 fill posting per economic side.
+- One new terminal cancellation from venue recovery.
+- Remaining hold released.
+- Free cash restored to $6.40 or $96.40.
+
+3C. Different venue history reusing order numbers.
+
+Expected:
+
+- Execution scope remains blocked.
+- No unsafe reconciliation.
+- No new submission.
+
+3D. New sequence 7 decision after restart.
+
+Expected:
+
+- Fresh review only after reconciliation completes.
+
+Existing historical epoch-keyed evidence must remain
+readable. Do not silently rewrite historical journals.
+
+Do not relax the epoch-change guard without verified
+continuation evidence.
+
+### Gate 4: Distributed acceptance and logging
+
+Status: Planned after Gate 3.
+
+Participating repositories include Maxwell, Ferrumlog,
+Faraday and Planck packaging.
+
+Objectives:
+
+- Validated live or replayed market data.
+- Feed sequence integrity.
+- Order-book recovery.
+- Pinned deployment images.
+- Distributed acceptance testing.
+- Operational log recovery.
+- Archive and restore exercises.
+- Decision on wire protocol v5 identity fields.
+
+Riskrt consumes validated market evidence.
+
+Recorded market data does not automatically become
+live market evidence.
+
+### Gate 5: Remote desk and supervised integration
+
+Status: Planned after Gate 4.
+
+Objectives:
+
+- Ferrumdesk integration.
+- Authenticated operator identity.
+- Execution blocking reasons.
+- Approval and claim visibility.
+- Late-fill reconciliation.
+- Restart and reconnect behavior.
+- Supervised operational controls.
+
+Live execution requires independent authorization
+and a separately validated execution policy.
+
+## 6. Remaining quantitative risk development
+
+### Phase 8B: Cash and collateral reservation model
+
+Status: Parked until after Gate 3.
+
+Objectives:
+
+- Independently funded resource pools.
+- Separate spot cash and derivative collateral.
+- Settled cryptocurrency inventory.
+- Prevention of double-budgeting.
+- Spot purchase and fee reservations.
+- Spot inventory reservations.
+- Derivative collateral reservations.
+- Funding and adverse variation reserves.
+- Atomic package-level reservations.
 
 Completion criteria:
 
 - Exact resource accounting.
 - No double reservations.
-- No negative free balances.
-- Atomic all-or-nothing reservation.
+- No unsupported negative free balances.
+- All-or-nothing reservation.
 - Deterministic release and reconciliation.
-- Explicit handling of venue-segregated collateral.
+- Explicit venue-segregated collateral.
 
 ### Phase 9: Durable multi-leg approval issuance
 
-Priority: Critical.
+Status: Parked until after Gate 3.
 
 Objectives:
 
 - Versioned package approval requests.
 - Exact proposal and leg identity.
 - Independent risk recomputation.
-- Binding of policy and market evidence.
-- Binding of instrument specifications.
+- Binding of policy, market evidence and instrument
+  specifications.
 - Durable package reservations.
 - Per-leg execution authorization.
 - Package-level expiry and consumption rules.
@@ -271,32 +622,30 @@ Completion criteria:
 
 ### Phase 10: Partial-fill hedge completion and recovery
 
-Priority: Critical.
+Priority: Critical after Phases 8B and 9.
 
 Objectives:
 
-- Track cumulative execution per leg.
-- Track remaining hedge quantities.
-- Recalculate actual temporary unhedged exposure.
-- Enforce maximum unmatched exposure.
-- Enforce maximum unhedged duration.
-- Reconcile partial fills and cancellations.
-- Support separately approved hedge completion.
-- Preserve reservations during uncertain execution.
-- Recover deterministic state after restart.
+- Cumulative fills per leg.
+- Remaining hedge quantities.
+- Actual temporary unhedged exposure.
+- Maximum unmatched exposure.
+- Maximum unhedged duration.
+- Partial-fill and cancellation reconciliation.
+- Separately approved hedge completion.
+- Durable preservation of uncertain reservations.
+- Deterministic recovery.
 
-Completion criteria:
+Partial fills cannot be mistaken for complete
+package execution.
 
-- Partial fills cannot be mistaken for complete
-  package execution.
+Cancellation requests cannot be mistaken for
+confirmed cancellation.
 
-- Cancellation requests cannot be mistaken for
-  confirmed cancellation.
+Hedge completion uses current portfolio evidence
+and fresh authorization.
 
-- Hedge completion uses current portfolio evidence
-  and fresh authorization.
-
-- Replayed reports do not duplicate accounting.
+Replayed reports must not duplicate accounting.
 
 ### Phase 11: Realized funding and settlement
 
@@ -306,7 +655,7 @@ Objectives:
 
 - Authoritative funding payment ingestion.
 - Funding event identity and deduplication.
-- Actual derivative fee accounting.
+- Derivative fee accounting.
 - Realized and unrealized P&L separation.
 - Variation margin accounting.
 - Collateral balance reconciliation.
@@ -321,9 +670,10 @@ realized accounting events.
 
 Priority: High.
 
-Initial instrument coverage:
+Initial instruments:
 
-- European cryptocurrency calls and puts.
+- European cryptocurrency calls.
+- European cryptocurrency puts.
 
 Risk measures:
 
@@ -335,10 +685,12 @@ Risk measures:
 - Implied volatility.
 - Volatility skew.
 - Term structure.
-- Strike-bucket and expiry-bucket exposure.
+- Strike-bucket exposure.
+- Expiry-bucket exposure.
 
 Integrate FerrumQuant valuation and volatility
-surface infrastructure.
+surface infrastructure after the relevant
+ecosystem integration gates.
 
 Later extensions:
 
@@ -363,18 +715,19 @@ Objectives:
 - Basis widening and convergence scenarios.
 - Historical scenario replay.
 - Scenario-level P&L attribution.
-- CPU and optional GPU pricing paths.
+- CPU and optional GPU valuation paths.
 
 FerrumQuant owns instrument valuation.
 
-cuPricer provides optional batched GPU acceleration.
+cuPricer provides optional validated batched
+GPU acceleration.
 
 riskrt owns scenario orchestration, aggregation,
-limits and publication.
+limits and risk publication.
 
-### Phase 14: Real-time crypto risk streaming
+### Phase 14: Real-time cryptocurrency risk streaming
 
-Priority: High.
+Priority: High, coordinated with Gate 4.
 
 Objectives:
 
@@ -398,7 +751,7 @@ Priority: Medium to high.
 Objectives:
 
 - Venue-qualified instrument identities.
-- Venue-qualified position and resource pools.
+- Venue-qualified positions and resources.
 - Independent margin policies.
 - Venue-specific collateral restrictions.
 - Exchange concentration limits.
@@ -408,7 +761,7 @@ Objectives:
 - Stablecoin and collateral haircut models.
 - Portfolio-wide gross and net limits.
 
-Do not assume that collateral at one venue is
+Collateral at one venue is not automatically
 available to support positions at another venue.
 
 ### Phase 16: Controlled production integration
@@ -428,11 +781,10 @@ Objectives:
 - Faraday deployment and recovery validation.
 - Explicit operator authorization.
 
-Live execution remains disabled until the relevant
-risk, accounting, execution and operational gates
-have been independently validated.
+The completion of a paper integration gate
+does not authorize live execution.
 
-## 6. Product coverage roadmap
+## 7. Product coverage roadmap
 
 | Product | Exposure analytics | Durable pre-trade support |
 |---|---|---|
@@ -452,23 +804,37 @@ have been independently validated.
 Instrument analytics coverage does not imply
 execution venue connectivity or trading permission.
 
-## 7. Cross-project integration contracts
+## 8. Cross-project ownership
 
-| Project | riskrt integration responsibility |
+| Project | Responsibility |
 |---|---|
-| Dirac | Receive versioned proposals and return risk decisions |
-| FerrumQuant | Consume validated valuation and sensitivity results |
-| cuPricer | Schedule optional batched scenario revaluation |
-| Maxwell | Consume complete, fresh market evidence |
-| Pauli | Issue and reconcile exact execution authorizations |
-| Planck | Reconcile authoritative paper execution reports |
-| FerrumDesk | Publish reconciled position and accounting evidence |
-| FerrumLog | Emit structured operational risk events |
-| Faraday | Support deployment, integration and recovery tests |
+| Dirac | Research, provenance and proposal generation |
+| riskrt | Independent risk, reservations, approvals and portfolio application |
+| Pauli | Durable execution identity, claims, transport and reconciliation evidence |
+| Planck | Authoritative deterministic paper matching and venue history |
+| Faraday | Pinned environments, composed acceptance and recovery drills |
+| Maxwell | Normalized market evidence and feed recovery |
+| FerrumQuant | Instrument economics, valuation and sensitivities |
+| cuPricer | Validated optional GPU analytics |
+| FerrumDesk | Portfolio and operator views |
+| FerrumLog | Committed operational audit events and replay |
 
-## 8. Definition of done
+The composed paper coordinator remains in:
 
-Every development phase should include:
+    riskrt/integrations/planck
+
+Faraday owns the cross-system test runner and
+reproducible environment, subject to confirmation
+of the integration design ownership decisions.
+
+From Gate 2 onward, acceptance evidence should be
+generated by Faraday using pinned source revisions.
+
+Local repository harnesses remain regression tests.
+
+## 9. Definition of done
+
+Every development phase includes:
 
 - Explicit public interfaces.
 - Documented input assumptions.
@@ -481,7 +847,7 @@ Every development phase should include:
 - Strict Clippy validation.
 - Documentation of unsupported cases.
 
-For execution-related phases, additionally require:
+Execution-related phases additionally require:
 
 - Durable identity binding.
 - Reservation ownership.
@@ -489,47 +855,146 @@ For execution-related phases, additionally require:
 - Restart and replay validation.
 - Independent execution evidence.
 - Fail-closed handling of ambiguous outcomes.
+- No automatic repeat of uncertain transmissions.
 
-## 9. Validation
+Do not mark an implementation as production-ready
+based only on a successful example or unit test.
 
-Run the core crypto checks:
+## 10. Validation commands
 
-    cargo fmt -p riskrt-crypto -- --check
+Core cryptocurrency checks:
 
-    cargo test --offline --locked -p riskrt-crypto
+```bash
+cargo fmt -p riskrt-crypto -- --check
 
-    cargo clippy --offline --locked \
-        -p riskrt-crypto --all-targets -- -D warnings
+cargo test --offline --locked -p riskrt-crypto
 
-Run the package demonstrations:
+cargo clippy --offline --locked \
+    -p riskrt-crypto \
+    --all-targets -- -D warnings
+```
 
-    cargo run --offline --locked \
-        -p riskrt-crypto --example basis_package
+Risk demonstrations:
 
-    cargo run --offline --locked \
-        -p riskrt-crypto --example basis_carry
+```bash
+cargo run --offline --locked \
+    -p riskrt-crypto \
+    --example portfolio_risk
 
-Validate the Planck integration independently:
+cargo run --offline --locked \
+    -p riskrt-crypto \
+    --example basis_package
 
-    cargo test --offline --locked \
-        --manifest-path integrations/planck/Cargo.toml \
-        --all-targets
+cargo run --offline --locked \
+    -p riskrt-crypto \
+    --example basis_carry
+```
 
-    cargo clippy --offline --locked \
-        --manifest-path integrations/planck/Cargo.toml \
-        --all-targets -- -D warnings
+Planck integration checks:
 
-## 10. Roadmap maintenance
+```bash
+cargo fmt \
+    --manifest-path integrations/planck/Cargo.toml \
+    -- --check
+
+cargo test --offline --locked \
+    --manifest-path integrations/planck/Cargo.toml \
+    --all-targets
+
+cargo clippy --offline --locked \
+    --manifest-path integrations/planck/Cargo.toml \
+    --all-targets -- -D warnings
+```
+
+Build the native intake executable:
+
+```bash
+cargo build --offline --locked \
+    --manifest-path integrations/planck/Cargo.toml \
+    --example dirac_gate1 \
+    --example dirac_risk_lab
+```
+
+Native external-file intake:
+
+```bash
+python3 scripts/dirac_planck_risk_lab.py \
+    --intake-only \
+    --sequence-2 \
+        ../dirac/fixtures/gate1/day-sequence-2.json \
+    --sequence-7 \
+        ../dirac/fixtures/gate1/day-sequence-7.json
+```
+
+No matching engine is required for Gate 1 intake.
+
+## 11. Development environment
+
+Preferred shared workspace layout:
+
+    rust-workspace/
+        riskrt/
+        pauli/
+        dirac/
+        planck/
+        ferrumquant/
+
+The Planck sibling may be a symbolic link to the
+C++ workspace checkout.
+
+Target shared Rust toolchain:
+
+    1.97.0
+
+Keep manifests and lockfiles consistent with the
+agreed cross-project source revisions.
+
+Coordinate toolchain changes across repositories.
+
+## 12. Immediate next development priorities
+
+1. Record final Gate 1 regression and refusal evidence.
+
+2. Commit the native Dirac artifacts and SHA256SUMS.
+
+3. Record the corresponding riskrt, Pauli, Dirac and
+   Planck commit identities.
+
+4. Establish Faraday-owned pinned integration inputs.
+
+5. Confirm managed venue identity and history-key
+   contract decisions.
+
+6. Implement Gate 2 external-artifact paper execution.
+
+7. Reproduce constrained and funded account results.
+
+8. Validate duplicate report delivery and client recovery.
+
+9. Complete Gate 3 managed venue restart.
+
+10. Resume Phase 8B collateral reservations.
+
+11. Implement Phase 9 durable multi-leg approvals.
+
+12. Continue derivative lifecycle and quantitative
+    risk expansion.
+
+## 13. Roadmap maintenance
 
 After each completed development batch:
 
-1. Update the phase status.
-2. Record new test and demonstration coverage.
+1. Update phase and integration gate status.
+2. Record actual test and demonstration coverage.
 3. Document architectural decisions.
 4. Record remaining limitations.
 5. Identify the next development batch.
-6. Update cross-project handoff documentation
-   whenever an integration contract changes.
+6. Record relevant source commit identities.
+7. Update cross-project handoff documentation when
+   an integration contract changes.
+
+Distinguish implementation, functional validation,
+complete regression validation and production readiness.
 
 This document is a living engineering roadmap,
 not a commitment to delivery dates.
