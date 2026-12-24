@@ -44,6 +44,100 @@ git clone https://github.com/tembolo1284/ferrumquant ../ferrumquant
 ./build.sh bench quote_to_risk -- --iters 1000     # tick-to-risk latency percentiles
 ```
 
+## Cryptocurrency and derivatives risk
+
+riskrt is expanding beyond traditional fixed-income
+valuation into a multi-asset quantitative portfolio
+risk and pre-trade approval engine.
+
+The `riskrt-crypto` crate provides deterministic,
+fixed-point cryptocurrency risk calculations,
+portfolio accounting, exposure management and
+durable risk approval infrastructure.
+
+### Supported functionality
+
+| Capability | Status |
+|---|---|
+| BTC, ETH and SOL spot risk | Implemented |
+| Pre-trade exposure and notional limits | Implemented |
+| Cash and inventory sufficiency | Implemented |
+| Durable risk approval issuance | Implemented |
+| Single-use approval consumption | Implemented |
+| Cash and inventory reservations | Implemented |
+| Journal replay and restart recovery | Implemented |
+| Partial-fill spot accounting | Implemented |
+| Dirac-Pauli-Planck paper integration | Implemented |
+| Linear dated futures exposure | Implemented |
+| Linear perpetual futures exposure | Implemented |
+| Combined spot and futures exposure | Implemented |
+| Basis and directional stress testing | Implemented |
+| Multi-leg fill endpoint analysis | Implemented |
+| Indicative initial and maintenance margin | Implemented |
+| Funding and financing forecasts | Implemented |
+| Stressed collateral adequacy | Implemented |
+| Durable multi-leg reservations | Planned |
+| Multi-leg risk approval issuance | Planned |
+| Derivatives settlement and reconciliation | Planned |
+| Options Greeks and volatility risk | Planned |
+| GPU-accelerated scenario revaluation | Planned |
+
+Implemented derivatives analytics are diagnostic.
+They do not currently constitute a live derivatives
+execution approval or a venue-specific margin engine.
+
+### Trading ecosystem
+
+riskrt serves as the independent risk authority
+within a broader quantitative trading ecosystem.
+
+| Project | Responsibility |
+|---|---|
+| Dirac | Strategy research and trade proposals |
+| FerrumQuant | Instrument valuation and financial analytics |
+| cuPricer | GPU-accelerated pricing and scenario revaluation |
+| Maxwell | Market data ingestion and distribution |
+| riskrt | Portfolio risk, exposure limits and approvals |
+| Pauli | Execution orchestration and connectivity |
+| Planck | Paper matching and execution |
+| FerrumDesk | Trade accounting and portfolio reporting |
+| FerrumLog | Operational events and observability |
+| Faraday | Infrastructure, deployment and integration testing |
+
+### Crypto development roadmap
+
+See [Crypto Development Roadmap](docs/crypto-roadmap.md)
+for development phases, completed milestones,
+architectural boundaries and upcoming integration work.
+
+See also:
+
+- [Crypto pre-trade risk](docs/crypto-pretrade.md)
+- [Crypto persistence](docs/crypto-persistence.md)
+- [Pauli integration](docs/pauli-riskrt-integration.md)
+- [Risk-gated Planck execution](docs/crypto-risk-gated-planck.md)
+- [Basis package risk](docs/crypto-basis-package-risk.md)
+- [Carry and stressed collateral](docs/crypto-basis-carry-collateral.md)
+
+### Crypto validation
+
+The crypto crate can be validated independently:
+
+    cargo fmt -p riskrt-crypto -- --check
+
+    cargo test --offline --locked -p riskrt-crypto
+
+    cargo clippy --offline --locked \
+        -p riskrt-crypto --all-targets -- -D warnings
+
+Run the basis risk demonstrations:
+
+    cargo run --offline --locked \
+        -p riskrt-crypto --example basis_package
+
+    cargo run --offline --locked \
+        -p riskrt-crypto --example basis_carry
+
 ## Documentation
 
 | Document | Read it for |
