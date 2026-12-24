@@ -1,14 +1,8 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    Asset,
-    AssetState,
-    LinearContractSpec,
-    LinearExposure,
-    LinearInstrumentId,
-    LinearMark,
-    LinearPosition,
-    Units,
+    Asset, AssetState, LinearContractSpec, LinearExposure, LinearInstrumentId, LinearMark,
+    LinearPosition, Units,
 };
 
 pub const BASE_SCALE: u32 = 18;
@@ -25,10 +19,7 @@ pub struct BasisUniverse {
 
     pub spot: BTreeMap<Asset, Units>,
 
-    pub linear: BTreeMap<
-        LinearInstrumentId,
-        LinearContractSpec,
-    >,
+    pub linear: BTreeMap<LinearInstrumentId, LinearContractSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,10 +50,7 @@ pub struct BasisSnapshot {
 
     pub spot: BTreeMap<Asset, AssetState>,
 
-    pub linear: BTreeMap<
-        LinearInstrumentId,
-        LinearHolding,
-    >,
+    pub linear: BTreeMap<LinearInstrumentId, LinearHolding>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,10 +97,7 @@ pub struct BasisSummary {
 
     pub assets: BTreeMap<Asset, AssetBasisRisk>,
 
-    pub linear: BTreeMap<
-        LinearInstrumentId,
-        LinearExposure,
-    >,
+    pub linear: BTreeMap<LinearInstrumentId, LinearExposure>,
 
     pub gross_cents: u128,
 

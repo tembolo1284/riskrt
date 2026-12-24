@@ -1,24 +1,13 @@
 use std::collections::BTreeMap;
 
 use riskrt_crypto::basis::{
-    BasisChange,
-    BasisLimits,
-    BasisSnapshot,
-    BasisUniverse,
-    LinearHolding,
-    MarginRate,
+    BasisChange, BasisLimits, BasisSnapshot, BasisUniverse, LinearHolding, MarginRate,
     StressScenario,
 };
 
 use riskrt_crypto::{
-    Asset,
-    AssetState,
-    LinearContractKind,
-    LinearContractSpec,
-    LinearInstrumentId,
-    LinearMark,
-    LinearPosition,
-    Units,
+    Asset, AssetState, LinearContractKind, LinearContractSpec, LinearInstrumentId, LinearMark,
+    LinearPosition, Units,
 };
 
 pub struct Fixture {
@@ -30,10 +19,7 @@ pub struct Fixture {
 
     pub scenarios: Vec<StressScenario>,
 
-    pub rates: BTreeMap<
-        LinearInstrumentId,
-        MarginRate,
-    >,
+    pub rates: BTreeMap<LinearInstrumentId, MarginRate>,
 
     pub limits: BasisLimits,
 
@@ -43,11 +29,7 @@ pub struct Fixture {
 pub fn fixture() -> Fixture {
     let now = 1_000;
 
-    let id = LinearInstrumentId::new(
-        "synthetic-paper",
-
-        "BTC-DATED",
-    );
+    let id = LinearInstrumentId::new("synthetic-paper", "BTC-DATED");
 
     let spot_units = Units {
         quantity_atoms: 1,
@@ -76,21 +58,16 @@ pub fn fixture() -> Fixture {
 
         max_age_seconds: 5,
 
-        spot: BTreeMap::from([
-            (Asset::Btc, spot_units),
-        ]),
+        spot: BTreeMap::from([(Asset::Btc, spot_units)]),
 
         linear: BTreeMap::from([(
             id.clone(),
-
             LinearContractSpec {
                 instrument_id: id.clone(),
 
                 asset: Asset::Btc,
 
-                kind: LinearContractKind::Dated {
-                    expires_at: 2_000,
-                },
+                kind: LinearContractKind::Dated { expires_at: 2_000 },
 
                 units: contract_units,
             },
@@ -110,7 +87,6 @@ pub fn fixture() -> Fixture {
 
         spot: BTreeMap::from([(
             Asset::Btc,
-
             AssetState {
                 units: spot_units,
 
@@ -126,7 +102,6 @@ pub fn fixture() -> Fixture {
 
         linear: BTreeMap::from([(
             id.clone(),
-
             LinearHolding {
                 position: LinearPosition {
                     instrument_id: id.clone(),
@@ -149,20 +124,13 @@ pub fn fixture() -> Fixture {
         )]),
     };
 
-    let scenario =
-        |name: &str, spot_bps, linear_bps| {
-            StressScenario {
-                name: name.into(),
+    let scenario = |name: &str, spot_bps, linear_bps| StressScenario {
+        name: name.into(),
 
-                spot_bps: BTreeMap::from([
-                    (Asset::Btc, spot_bps),
-                ]),
+        spot_bps: BTreeMap::from([(Asset::Btc, spot_bps)]),
 
-                linear_bps: BTreeMap::from([
-                    (id.clone(), linear_bps),
-                ]),
-            }
-        };
+        linear_bps: BTreeMap::from([(id.clone(), linear_bps)]),
+    };
 
     Fixture {
         universe,
@@ -180,34 +148,13 @@ pub fn fixture() -> Fixture {
         },
 
         scenarios: vec![
-            scenario(
-                "parallel-up",
-
-                1_000,
-
-                1_000,
-            ),
-
-            scenario(
-                "parallel-down",
-
-                -1_000,
-
-                -1_000,
-            ),
-
-            scenario(
-                "adverse-basis",
-
-                -1_000,
-
-                1_000,
-            ),
+            scenario("parallel-up", 1_000, 1_000),
+            scenario("parallel-down", -1_000, -1_000),
+            scenario("adverse-basis", -1_000, 1_000),
         ],
 
         rates: BTreeMap::from([(
             id,
-
             MarginRate {
                 initial_bps: 1_000,
 

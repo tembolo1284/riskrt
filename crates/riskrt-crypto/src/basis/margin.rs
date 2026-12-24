@@ -2,18 +2,10 @@ use std::collections::BTreeMap;
 
 use crate::LinearInstrumentId;
 
-use super::arithmetic::{
-    add,
-    mul,
-};
+use super::arithmetic::{add, mul};
 
 use super::{
-    BasisError as Error,
-    BasisResult,
-    BasisSnapshot,
-    BasisSummary,
-    BasisUniverse,
-    summarize_basis,
+    BasisError as Error, BasisResult, BasisSnapshot, BasisSummary, BasisUniverse, summarize_basis,
 };
 
 /// User-configured hypothetical gross margin rates.
@@ -43,31 +35,18 @@ pub struct MarginEstimate {
 pub fn estimate_margin(
     universe: &BasisUniverse,
     snapshot: &BasisSnapshot,
-    rates: &BTreeMap<
-        LinearInstrumentId,
-        MarginRate,
-    >,
+    rates: &BTreeMap<LinearInstrumentId, MarginRate>,
     now: u64,
 ) -> BasisResult<MarginEstimate> {
-    let summary =
-        summarize_basis(universe, snapshot, now)?;
+    let summary = summarize_basis(universe, snapshot, now)?;
 
-    margin_validated(
-        snapshot,
-
-        &summary,
-
-        rates,
-    )
+    margin_validated(snapshot, &summary, rates)
 }
 
 pub(super) fn margin_validated(
     snapshot: &BasisSnapshot,
     summary: &BasisSummary,
-    rates: &BTreeMap<
-        LinearInstrumentId,
-        MarginRate,
-    >,
+    rates: &BTreeMap<LinearInstrumentId, MarginRate>,
 ) -> BasisResult<MarginEstimate> {
     if rates.keys().ne(summary.linear.keys()) {
         return Err(Error::InvalidMargin);
@@ -96,24 +75,12 @@ pub(super) fn margin_validated(
 
         initial = add(
             initial,
-
-            mul(
-                gross,
-
-                u128::from(rate.initial_bps),
-            )?
-            .div_ceil(10_000),
+            mul(gross, u128::from(rate.initial_bps))?.div_ceil(10_000),
         )?;
 
         maintenance = add(
             maintenance,
-
-            mul(
-                gross,
-
-                u128::from(rate.maintenance_bps),
-            )?
-            .div_ceil(10_000),
+            mul(gross, u128::from(rate.maintenance_bps))?.div_ceil(10_000),
         )?;
     }
 
@@ -124,14 +91,8 @@ pub(super) fn margin_validated(
 
         collateral_cents: snapshot.collateral_cents,
 
-        initial_shortfall_cents:
-            initial.saturating_sub(
-                snapshot.collateral_cents,
-            ),
+        initial_shortfall_cents: initial.saturating_sub(snapshot.collateral_cents),
 
-        maintenance_shortfall_cents:
-            maintenance.saturating_sub(
-                snapshot.collateral_cents,
-            ),
+        maintenance_shortfall_cents: maintenance.saturating_sub(snapshot.collateral_cents),
     })
 }

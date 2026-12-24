@@ -1,23 +1,11 @@
 use std::collections::BTreeMap;
 
-use crate::{
-    Asset,
-    LinearInstrumentId,
-};
+use crate::{Asset, LinearInstrumentId};
 
-use super::arithmetic::{
-    normalize,
-    shocked_pnl,
-    signed_add,
-};
+use super::arithmetic::{normalize, shocked_pnl, signed_add};
 
 use super::{
-    BasisError as Error,
-    BasisResult,
-    BasisSnapshot,
-    BasisSummary,
-    BasisUniverse,
-    summarize_basis,
+    BasisError as Error, BasisResult, BasisSnapshot, BasisSummary, BasisUniverse, summarize_basis,
 };
 
 /// Independent relative USD price shocks for every
@@ -53,16 +41,9 @@ pub fn stress_basis(
     scenario: &StressScenario,
     now: u64,
 ) -> BasisResult<StressResult> {
-    let summary =
-        summarize_basis(universe, snapshot, now)?;
+    let summary = summarize_basis(universe, snapshot, now)?;
 
-    stress_validated(
-        snapshot,
-
-        &summary,
-
-        scenario,
-    )
+    stress_validated(snapshot, &summary, scenario)
 }
 
 pub(super) fn stress_validated(
@@ -92,16 +73,12 @@ pub(super) fn stress_validated(
     // --------------------------------------------------
 
     for (asset, state) in &snapshot.spot {
-        let atoms =
-            summary.assets[asset].spot_base_atoms;
+        let atoms = summary.assets[asset].spot_base_atoms;
 
         let pnl = shocked_pnl(
             atoms,
-
             state.mark_ticks,
-
             state.units,
-
             scenario.spot_bps[asset],
         )?;
 
@@ -115,35 +92,23 @@ pub(super) fn stress_validated(
     for (id, exposure) in &summary.linear {
         let holding = &snapshot.linear[id];
 
-        let atoms = normalize(
-            exposure.signed_base_atoms,
-
-            exposure.base_scale,
-        )?;
+        let atoms = normalize(exposure.signed_base_atoms, exposure.base_scale)?;
 
         let pnl = shocked_pnl(
             atoms,
-
             holding.mark.mark_ticks,
-
             holding.mark.units,
-
             scenario.linear_bps[id],
         )?;
 
-        linear_pnl =
-            signed_add(linear_pnl, pnl)?;
+        linear_pnl = signed_add(linear_pnl, pnl)?;
     }
 
     // --------------------------------------------------
     // 3. Calculate aggregate scenario P&L.
     // --------------------------------------------------
 
-    let total = signed_add(
-        spot_pnl,
-
-        linear_pnl,
-    )?;
+    let total = signed_add(spot_pnl, linear_pnl)?;
 
     Ok(StressResult {
         name: scenario.name.clone(),
@@ -154,10 +119,6 @@ pub(super) fn stress_validated(
 
         total_pnl_cents: total,
 
-        loss_cents: if total < 0 {
-            total.unsigned_abs()
-        } else {
-            0
-        },
+        loss_cents: if total < 0 { total.unsigned_abs() } else { 0 },
     })
 }

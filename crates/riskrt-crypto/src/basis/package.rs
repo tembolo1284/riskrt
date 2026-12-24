@@ -1,28 +1,14 @@
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{
-    Asset,
-    LinearInstrumentId,
-};
+use crate::{Asset, LinearInstrumentId};
 
 use super::margin::margin_validated;
 
 use super::stress::stress_validated;
 
 use super::{
-    BasisError as Error,
-    BasisResult,
-    BasisSnapshot,
-    BasisSummary,
-    BasisUniverse,
-    MarginEstimate,
-    MarginRate,
-    StressResult,
-    StressScenario,
-    summarize_basis,
+    BasisError as Error, BasisResult, BasisSnapshot, BasisSummary, BasisUniverse, MarginEstimate,
+    MarginRate, StressResult, StressScenario, summarize_basis,
 };
 
 /// Exactly two opposite-direction legs with
@@ -117,18 +103,14 @@ fn project(
     // Project spot inventory changes.
     // --------------------------------------------------
 
-    if matches!(
-        phase,
-        BasisPhase::SpotOnly | BasisPhase::Both
-    ) {
+    if matches!(phase, BasisPhase::SpotOnly | BasisPhase::Both) {
         let spot = next
             .spot
             .get_mut(&change.asset)
             .ok_or(Error::InvalidPackage)?;
 
         if change.spot_lots_delta < 0 {
-            let lots =
-                change.spot_lots_delta.unsigned_abs();
+            let lots = change.spot_lots_delta.unsigned_abs();
 
             if lots > spot.available_lots {
                 return Err(Error::InsufficientSpot);
@@ -143,9 +125,7 @@ fn project(
         } else {
             spot.position_lots = spot
                 .position_lots
-                .checked_add(
-                    change.spot_lots_delta.unsigned_abs(),
-                )
+                .checked_add(change.spot_lots_delta.unsigned_abs())
                 .ok_or(Error::Overflow)?;
 
             // New buys are not assumed available
@@ -157,10 +137,7 @@ fn project(
     // Project signed futures contract changes.
     // --------------------------------------------------
 
-    if matches!(
-        phase,
-        BasisPhase::LinearOnly | BasisPhase::Both
-    ) {
+    if matches!(phase, BasisPhase::LinearOnly | BasisPhase::Both) {
         let holding = next
             .linear
             .get_mut(&change.instrument_id)
@@ -183,11 +160,7 @@ fn assess_phase(
     margin: MarginEstimate,
     limits: &BasisLimits,
 ) -> PhaseReport {
-    let worst = stress
-        .iter()
-        .map(|row| row.loss_cents)
-        .max()
-        .unwrap_or(0);
+    let worst = stress.iter().map(|row| row.loss_cents).max().unwrap_or(0);
 
     let mut breaches = Vec::new();
 
@@ -195,9 +168,7 @@ fn assess_phase(
         breaches.push(Breach::Gross);
     }
 
-    if summary.absolute_net_spot_delta_cents
-        > limits.max_abs_net_delta_cents
-    {
+    if summary.absolute_net_spot_delta_cents > limits.max_abs_net_delta_cents {
         breaches.push(Breach::NetDelta);
     }
 
@@ -205,9 +176,7 @@ fn assess_phase(
         breaches.push(Breach::StressLoss);
     }
 
-    if margin.initial_cents
-        > limits.max_initial_margin_cents
-    {
+    if margin.initial_cents > limits.max_initial_margin_cents {
         breaches.push(Breach::InitialMargin);
     }
 
@@ -244,18 +213,14 @@ pub fn evaluate_package(
     snapshot: &BasisSnapshot,
     change: &BasisChange,
     scenarios: &[StressScenario],
-    rates: &BTreeMap<
-        LinearInstrumentId,
-        MarginRate,
-    >,
+    rates: &BTreeMap<LinearInstrumentId, MarginRate>,
     limits: &BasisLimits,
     now: u64,
 ) -> BasisResult<BasisReport> {
     // Validate the real snapshot before projecting
     // hypothetical changes.
 
-    let baseline =
-        summarize_basis(universe, snapshot, now)?;
+    let baseline = summarize_basis(universe, snapshot, now)?;
 
     let spec = universe
         .linear
@@ -265,21 +230,14 @@ pub fn evaluate_package(
     if change.asset != spec.asset
         || change.spot_lots_delta == 0
         || change.contracts_delta == 0
-        || (change.spot_lots_delta < 0)
-            == (change.contracts_delta < 0)
+        || (change.spot_lots_delta < 0) == (change.contracts_delta < 0)
     {
         return Err(Error::InvalidPackage);
     }
 
-    let names: BTreeSet<_> = scenarios
-        .iter()
-        .map(|row| row.name.as_str())
-        .collect();
+    let names: BTreeSet<_> = scenarios.iter().map(|row| row.name.as_str()).collect();
 
-    if scenarios.is_empty()
-        || scenarios.len() > 64
-        || names.len() != scenarios.len()
-    {
+    if scenarios.is_empty() || scenarios.len() > 64 || names.len() != scenarios.len() {
         return Err(Error::InvalidScenario);
     }
 
@@ -287,99 +245,41 @@ pub fn evaluate_package(
     // Assess one portfolio state.
     // --------------------------------------------------
 
-    let evaluate =
-        |phase,
-         state: &BasisSnapshot,
-         summary|
-         -> BasisResult<PhaseReport> {
-            let stress = scenarios
-                .iter()
-                .map(|scenario| {
-                    stress_validated(
-                        state,
+    let evaluate = |phase, state: &BasisSnapshot, summary| -> BasisResult<PhaseReport> {
+        let stress = scenarios
+            .iter()
+            .map(|scenario| stress_validated(state, &summary, scenario))
+            .collect::<BasisResult<Vec<_>>>()?;
 
-                        &summary,
+        let margin = margin_validated(state, &summary, rates)?;
 
-                        scenario,
-                    )
-                })
-                .collect::<BasisResult<Vec<_>>>()?;
-
-            let margin = margin_validated(
-                state,
-
-                &summary,
-
-                rates,
-            )?;
-
-            Ok(assess_phase(
-                phase,
-
-                summary,
-
-                stress,
-
-                margin,
-
-                limits,
-            ))
-        };
+        Ok(assess_phase(phase, summary, stress, margin, limits))
+    };
 
     // --------------------------------------------------
     // Build and assess a hypothetical fill endpoint.
     // --------------------------------------------------
 
-    let project_phase =
-        |phase| -> BasisResult<PhaseReport> {
-            let state = project(
-                snapshot,
+    let project_phase = |phase| -> BasisResult<PhaseReport> {
+        let state = project(snapshot, change, phase)?;
 
-                change,
+        let summary = summarize_basis(universe, &state, now)?;
 
-                phase,
-            )?;
-
-            let summary = summarize_basis(
-                universe,
-
-                &state,
-
-                now,
-            )?;
-
-            evaluate(
-                phase,
-
-                &state,
-
-                summary,
-            )
-        };
+        evaluate(phase, &state, summary)
+    };
 
     // --------------------------------------------------
     // Evaluate all four endpoints.
     // --------------------------------------------------
 
     let phases = [
-        evaluate(
-            BasisPhase::Baseline,
-
-            snapshot,
-
-            baseline,
-        )?,
-
+        evaluate(BasisPhase::Baseline, snapshot, baseline)?,
         project_phase(BasisPhase::SpotOnly)?,
-
         project_phase(BasisPhase::LinearOnly)?,
-
         project_phase(BasisPhase::Both)?,
     ];
 
-    let all_within_limits = phases
-        .iter()
-        .all(|phase| phase.breaches.is_empty());
+    let all_within_limits = phases.iter().all(|phase| phase.breaches.is_empty());
 
     Ok(BasisReport {
         change: change.clone(),

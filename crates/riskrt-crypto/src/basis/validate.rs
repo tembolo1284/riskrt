@@ -1,11 +1,6 @@
 use crate::validation::evidence_expiry;
 
-use super::{
-    BasisError as Error,
-    BasisResult,
-    BasisSnapshot,
-    BasisUniverse,
-};
+use super::{BasisError as Error, BasisResult, BasisSnapshot, BasisUniverse};
 
 pub(super) fn validate(
     universe: &BasisUniverse,
@@ -16,18 +11,13 @@ pub(super) fn validate(
         || universe.portfolio_id.trim().is_empty()
         || universe.max_age_seconds == 0
         || universe.spot.is_empty()
-        || universe
-            .spot
-            .values()
-            .any(|units| !units.valid())
+        || universe.spot.values().any(|units| !units.valid())
     {
         return Err(Error::InvalidUniverse);
     }
 
     for (id, spec) in &universe.linear {
-        if id != &spec.instrument_id
-            || !universe.spot.contains_key(&spec.asset)
-        {
+        if id != &spec.instrument_id || !universe.spot.contains_key(&spec.asset) {
             return Err(Error::InvalidUniverse);
         }
 
@@ -51,13 +41,7 @@ pub(super) fn validate(
         return Err(Error::InvalidSnapshot);
     }
 
-    let mut expiry = evidence_expiry(
-        snapshot.observed_at,
-
-        now,
-
-        universe.max_age_seconds,
-    )?;
+    let mut expiry = evidence_expiry(snapshot.observed_at, now, universe.max_age_seconds)?;
 
     for (asset, units) in &universe.spot {
         let state = &snapshot.spot[asset];
@@ -72,9 +56,7 @@ pub(super) fn validate(
 
         expiry = expiry.min(evidence_expiry(
             state.mark_observed_at,
-
             now,
-
             universe.max_age_seconds,
         )?);
     }

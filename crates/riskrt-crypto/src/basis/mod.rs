@@ -13,29 +13,15 @@ mod validate;
 
 pub use aggregate::summarize_basis;
 
-pub use margin::{
-    MarginEstimate,
-    MarginRate,
-    estimate_margin,
-};
+pub use margin::{MarginEstimate, MarginRate, estimate_margin};
 
 pub use model::*;
 
 pub use package::{
-    BasisChange,
-    BasisLimits,
-    BasisPhase,
-    BasisReport,
-    Breach,
-    PhaseReport,
-    evaluate_package,
+    BasisChange, BasisLimits, BasisPhase, BasisReport, Breach, PhaseReport, evaluate_package,
 };
 
-pub use stress::{
-    StressResult,
-    StressScenario,
-    stress_basis,
-};
+pub use stress::{StressResult, StressScenario, stress_basis};
 
 use crate::{LinearRiskError, Reject};
 
