@@ -207,6 +207,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dirac-planck-intake"
+version = "0.1.0"
+dependencies = [
+ "dirac-paper-proposal",
+ "pauli-core",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "dirac-rv"
 version = "0.1.0"
 dependencies = [
@@ -948,6 +958,7 @@ name = "riskrt-planck"
 version = "0.1.0"
 dependencies = [
  "dirac-paper-proposal",
+ "dirac-planck-intake",
  "dirac-rv",
  "pauli-core",
  "pauli-planck",

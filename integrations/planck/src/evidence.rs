@@ -43,6 +43,23 @@ pub struct ReconciliationReceipt {
     pub status: PaperStatus,
 }
 
+// Old experiments used a decimal login epoch. Reserve a distinct namespace
+// for scopes created from a managed venue's 128-bit history.
+fn namespace(instance: &str, epoch: u64) -> Result<String> {
+    let Some(id) = instance.strip_prefix("managed-v1-") else {
+        return Ok(epoch.to_string());
+    };
+    if id.len() != 32
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        || id.bytes().all(|b| b == b'0')
+    {
+        return Err(Error::InvalidIdentity);
+    }
+    Ok(format!("h{id}"))
+}
+
 /// Build a complete normalized projection from the
 /// durable Pauli report journal.
 ///
@@ -62,6 +79,8 @@ pub fn normalize_evidence(
     let reconciled = book.get(wire_client_id).ok_or(Error::UnknownOrder)?;
 
     let checkpoint = book.checkpoint();
+    let key = namespace(checkpoint.scope().instance_id(), checkpoint.epoch().get())?;
+    let client = checkpoint.client_id().get();
 
     let order = &intent.order;
 
@@ -135,11 +154,8 @@ pub fn normalize_evidence(
         final_fill_at = Some(final_fill_at.unwrap_or(0_u64).max(executed_at));
 
         let execution_id = format!(
-            "planck:{}:{}:{}:{}",
-            checkpoint.epoch().get(),
-            checkpoint.client_id().get(),
-            execution.order_id,
-            execution.match_id,
+            "planck:{key}:{client}:{}:{}",
+            execution.order_id, execution.match_id,
         );
 
         fills.push(LedgerFill {
@@ -226,6 +242,12 @@ pub fn normalize_evidence(
         _ => None,
     };
 
+    // Preserve legacy terminal IDs, including their wire order number.
+    let terminal_order = if key.starts_with('h') && terminal_details.is_some() {
+        venue_order_id.ok_or(Error::InvalidEvidence("missing venue order"))?
+    } else {
+        wire_client_id
+    };
     let terminal = terminal_details.map(|(outcome, terminal_at, label)| LedgerTerminalEvidence {
         scope: order.scope.clone(),
 
@@ -233,13 +255,7 @@ pub fn normalize_evidence(
 
         fingerprint: order.fingerprint.clone(),
 
-        terminal_id: format!(
-            "planck:{}:{}:{}:{}",
-            checkpoint.epoch().get(),
-            checkpoint.client_id().get(),
-            wire_client_id,
-            label,
-        ),
+        terminal_id: format!("planck:{key}:{client}:{terminal_order}:{label}"),
 
         outcome,
 
@@ -362,4 +378,20 @@ pub fn reconcile_registered(
     }
 
     result
+}
+
+#[test]
+fn history_survives_epoch_changes_without_authorizing_them() {
+    let a = "managed-v1-00000000000000000000000000000001";
+    let b = "managed-v1-00000000000000000000000000000002";
+    assert_eq!(namespace(a, 1).unwrap(), namespace(a, 2).unwrap());
+    assert_ne!(namespace(a, 1).unwrap(), namespace(b, 1).unwrap());
+    assert_eq!(namespace("dirac-lab-run-1", 99).unwrap(), "99");
+    for bad in [
+        "managed-v1-",
+        "managed-v1-00000000000000000000000000000000",
+        "managed-v1-fffffffffffffffffffffffffffffffA",
+    ] {
+        assert!(namespace(bad, 1).is_err());
+    }
 }

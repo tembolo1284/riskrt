@@ -24,6 +24,7 @@ serde_json = "1"
 sha2 = "0.10"
 
 [dev-dependencies]
+dirac-planck-intake = { path = "../../../dirac/integrations/planck-intake" }
 pauli-submit = { path = "../../../pauli/crates/pauli-submit", default-features = false }
 
 dirac-rv = { path = "../../../dirac/crates/dirac-rv" }
