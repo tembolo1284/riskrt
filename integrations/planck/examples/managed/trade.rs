@@ -146,6 +146,17 @@ impl Channel<'_> {
 }
 
 pub fn execute(input: &LabInput, case: &Case, day: &Day) -> LabResult<()> {
+    run(input, case, day, None)
+}
+
+/// Only Gate 3 supplies a stop barrier. Keep both sessions alive until the
+/// runner has stopped the venue. Never fall through to a cancel on timeout.
+pub fn run(
+    input: &LabInput,
+    case: &Case,
+    day: &Day,
+    barrier: Option<fn(&std::path::Path) -> LabResult<()>>,
+) -> LabResult<()> {
     let root = &input.state_dir;
     fs::create_dir(root)?;
     let [buyer, seller] = case.roles(day);
@@ -188,6 +199,9 @@ pub fn execute(input: &LabInput, case: &Case, day: &Day) -> LabResult<()> {
                 .is_some_and(|h| h.remaining_lots == u64::from(CANCEL_LOTS)),
         "partial accounting",
     )?;
+    if let Some(stop) = barrier {
+        return stop(root);
+    }
     let cancel = CancelPlan::prepare(maker.claims, maker.registry, maker.reports, WIRE_ID, 3000)?;
     let confirmation = cancel.confirmation();
     let result = cancel_working(
