@@ -1,6 +1,10 @@
 //! Local paper decisions for a spot and linear pair. No send authority.
 //! Use one reconciled opening per history and a trusted clock in Unix seconds.
+mod activity;
+mod consume;
+mod legs;
 mod state;
+pub use legs::{Acceptance, Consumption, Instruction, LegRecord, Product, Progress, Role};
 mod wire;
 use super::{
     Checkpoint, Error, Files, Result,
@@ -113,7 +117,7 @@ impl Config {
                 state.replay(&c, &r)?;
             }
         }
-        if state.view().sequence < minimum {
+        if state.progress.sequence < minimum {
             return Err(Error::Rollback);
         }
         files.check(true)?;
@@ -145,7 +149,7 @@ impl Config {
             state.replay(c, r)?;
         }
         log.check(false)?;
-        Ok(state.view().sequence)
+        Ok(state.progress.sequence)
     }
 }
 
@@ -158,7 +162,7 @@ impl Issuer {
     fn current(&self, now: u64) -> Result<&State> {
         let s = self.state.as_ref().ok_or(Error::Poisoned)?;
         self.files.check(false)?;
-        if now < s.view().at {
+        if now < s.progress.at {
             return Err(Risk::Time.into());
         }
         Ok(s)
@@ -223,7 +227,7 @@ impl Issuer {
             }
             Ok(row) => row,
         };
-        let (c, receipt) = wire::encode(r, &row);
+        let (c, receipt) = activity::package(r, &row, &s.progress);
         self.files.append_encoded(&c, &receipt)?;
         self.state = Some(s);
         Ok(row)

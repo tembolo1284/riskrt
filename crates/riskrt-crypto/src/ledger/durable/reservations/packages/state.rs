@@ -1,4 +1,6 @@
-use super::{Approval, Config, Decision, Error, Request, Result, Risk, Status, wire};
+use super::{
+    Approval, Config, Decision, Error, Progress, Request, Result, Risk, Status, activity, wire,
+};
 use crate::approval::{MAX_APPROVAL_LIFETIME_SECONDS, valid_identifier};
 use crate::collateral::{Action, Book, Event, Record, View};
 use crate::math::inside_collar;
@@ -6,12 +8,14 @@ use crate::math::inside_collar;
 // Book is the sole balance owner. The index retains request tombstones.
 pub(super) struct State {
     book: Book,
+    pub(super) progress: Progress,
     config: Config,
     issued: Vec<Approval>,
 }
 impl State {
     pub fn new(book: Book, c: &Config) -> Self {
         Self {
+            progress: Progress::new(book.view().at),
             book,
             config: c.clone(),
             issued: Vec::new(),
@@ -88,6 +92,17 @@ impl State {
         Ok(())
     }
     pub fn apply(&mut self, r: &Request, action: Action, at: u64) -> Result<Record> {
+        if at < self.progress.at {
+            return Err(Risk::Time.into());
+        }
+        if matches!(action, Action::ReleaseUnsent(_)) && self.progress.used() {
+            return Err(Risk::Active.into());
+        }
+        let next = self
+            .progress
+            .sequence
+            .checked_add(1)
+            .ok_or(Risk::Overflow)?;
         let issue = action == Action::Reserve;
         if issue {
             self.check(r, at)?
@@ -101,6 +116,8 @@ impl State {
             action,
         };
         let row = self.book.apply(event)?.clone();
+        self.progress.sequence = next;
+        self.progress.at = at;
         if issue {
             self.issued.push(Approval {
                 request: r.clone(),
@@ -140,10 +157,26 @@ impl State {
             .find(|a| a.request.package.id == id)
             .map(|a| self.decision(a, now))
     }
+    pub(super) fn active(&self) -> Result<&Approval> {
+        let hold = self.view().active.as_ref().ok_or(Risk::Conflict)?;
+        if hold.frozen {
+            return Err(Risk::Frozen.into());
+        }
+        self.issued.last().ok_or(Error::Diverged)
+    }
+    pub(super) fn prior_release(&self, id: &str) -> bool {
+        self.book
+            .records()
+            .iter()
+            .any(|row| matches!(&row.event.action,Action::ReleaseUnsent(p) if p==id))
+    }
     pub fn replay(&mut self, c: &[u8], receipt: &[u8]) -> Result<()> {
+        if c.starts_with(activity::TAG) {
+            return self.replay_leg(c, receipt);
+        }
         let (r, event) = wire::decode(c, &self.config.opening)?;
         let row = self.apply(&r, event.action, event.at)?;
-        let (expected, result) = wire::encode(&r, &row);
+        let (expected, result) = activity::package(&r, &row, &self.progress);
         if expected != c || result != receipt {
             return Err(Error::Diverged);
         }

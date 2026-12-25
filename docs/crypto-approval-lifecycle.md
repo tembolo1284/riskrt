@@ -1,5 +1,8 @@
 # Stateful Crypto Approval Lifecycle
 
+For paired paper approvals see [leg consumption](package-consumption.md).
+Use the full journal sequence as the recovery floor after leg activity.
+
 ## Overview
 
 The stateful crypto approval subsystem extends the deterministic

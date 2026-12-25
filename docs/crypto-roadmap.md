@@ -1,7 +1,7 @@
 # riskrt Cryptocurrency Development Roadmap
 
 Last updated: 2026-12-25
-Development session: Part 2, Phase 9 paper package issuance
+Development session: Part 2, Phase 9 paper leg consumption
 Ecosystem integration design: Revision 0.5
 
 Cross-project priorities are governed by the canonical
@@ -89,7 +89,7 @@ Status definitions:
 | 7 | Funding and financing forecasts | Implemented |
 | 8A | Stressed collateral adequacy | Implemented |
 | 8B | Cash and collateral reservation model | Independent paper checkpoints implemented |
-| 9 | Durable multi-leg approval issuance | Paper issuance implemented, per-leg consumption pending |
+| 9 | Durable multi-leg approval issuance | Paper issuance and consumption implemented, claim integration pending |
 | 10 | Partial-fill hedge completion and recovery | Planned |
 | 11 | Realized funding and settlement accounting | Planned |
 | 12 | Options and volatility risk | Planned |
@@ -726,7 +726,11 @@ writer, and short writes in each file. Run the synthetic example with
 
     cargo run --locked --offline -p riskrt-crypto --example package_issuance -- "$(mktemp -d)/demo"
 
-Batch 2 will address single-use per-leg consumption. Pauli retains claim
+Batch 2 implements [single-use per-leg consumption](package-consumption.md)
+on the published Batch 1 revision a0bc5462c401717f24a456b2f3106ccfd7f42eda.
+Both execution orders, partial restart, duplicate refusal, expiry, freeze,
+rollback, live process termination and interrupted writes are covered.
+The next step is verified paper claim integration. Pauli retains claim
 and transport ownership. Coinbase replay evidence stays isolated.
 
 Objectives:
@@ -1089,7 +1093,7 @@ Coordinate toolchain changes across repositories.
 
 1. Retain the accepted Gate 3 pins and local evidence.
 2. Retain independent checkpoints and rehearse recovery for paper packages.
-3. Add durable single-use paper leg consumption with expiry and uncertainty checks.
+3. Bind paper leg evidence to Pauli claims before Phase 10 hedge recovery.
 4. Evaluate exit rules in Dirac paper research before considering live use.
    Include executable spread, fees, funding, time limits and hedge failure.
    Keep independent risk limits and execution claims separate from signals.

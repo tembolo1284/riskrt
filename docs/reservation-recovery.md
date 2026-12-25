@@ -1,5 +1,8 @@
 # Paper reservation recovery
 
+For paired paper approvals see [leg consumption](package-consumption.md).
+Use the full journal sequence as the recovery floor after leg activity.
+
 Phase 8B Batch 3 adds Checkpoint under riskrt_crypto::collateral::durable.
 The checkpoint records evidence. Only Book computes reservation economics.
 This procedure grants no execution, accounting or release authority.
