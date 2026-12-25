@@ -1,0 +1,46 @@
+//! Single-owner, in-memory paper reservations for one reconciled account.
+//! The caller owns the funding evidence and the exclusive account boundary.
+//! No transport, approval issuance, durable storage or fill settlement.
+mod book;
+mod funding;
+mod model;
+
+pub use book::Book;
+pub use model::*;
+
+use crate::basis::carry::CarryError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    Configuration,
+    Scope,
+    Identity,
+    Version,
+    Time,
+    Price,
+    Overflow,
+    InsufficientCash,
+    InsufficientCollateral,
+    Limits,
+    Active,
+    Duplicate,
+    Frozen,
+    Conflict,
+    Capacity,
+    Replay,
+    Review(CarryError),
+}
+
+impl From<CarryError> for Error {
+    fn from(e: CarryError) -> Self {
+        Self::Review(e)
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "paper reservation {self:?}")
+    }
+}
+
+impl std::error::Error for Error {}

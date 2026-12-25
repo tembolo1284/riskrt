@@ -38,6 +38,7 @@ mod validation;
 pub mod approval;
 pub mod basis;
 pub mod codec;
+pub mod collateral;
 pub mod concentration;
 pub mod derivatives;
 pub mod event;

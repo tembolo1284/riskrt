@@ -1,7 +1,7 @@
 # riskrt Cryptocurrency Development Roadmap
 
 Last updated: 2026-12-24
-Development session: Part 2, Gate 3 local verification
+Development session: Part 2, Phase 8B paper reservations
 Ecosystem integration design: Revision 0.5
 
 Cross-project priorities are governed by the canonical
@@ -88,8 +88,8 @@ Status definitions:
 | 6 | Multi-leg fill endpoint risk | Validated |
 | 7 | Funding and financing forecasts | Implemented |
 | 8A | Stressed collateral adequacy | Implemented |
-| 8B | Cash and collateral reservation model | Parked until after Gate 3 |
-| 9 | Durable multi-leg approval issuance | Parked until after Gate 3 |
+| 8B | Cash and collateral reservation model | Active, paper model |
+| 9 | Durable multi-leg approval issuance | Planned after Phase 8B |
 | 10 | Partial-fill hedge completion and recovery | Planned |
 | 11 | Realized funding and settlement accounting | Planned |
 | 12 | Options and volatility risk | Planned |
@@ -171,7 +171,7 @@ Native Dirac v2 intake has subsequently been
 implemented and functionally validated.
 
 Gate 2 established managed identity and client restart.
-Gate 3 tests a verified venue restart in one single-shard paper history.
+Gate 3 validated a verified venue restart in one single-shard paper history.
 
 Paper integration is not live trading authorization.
 
@@ -462,8 +462,17 @@ postings and no duplicate sends.
 
 ### Gate 3: Managed venue restart
 
-The local implementation is ready for acceptance on ASUS. Remain on Gate 3
-until the five committed trees pass the pinned runner.
+Paper acceptance passed on ASUS on 2026-12-24 in gate3-CdallecT.
+Gate 2 matched both receipts. All six restart cases passed with
+the constrained and funded accounts. Sequence 7 was never sent.
+
+The accepted gate3-main.pins contained
+
+    dirac 7115cb99ae456ea7bd4bb31b1a1cb8965485cd4f7af00c008468d704758c8968
+    riskrt 34bf72fe182e8b2c7f94600bb7240239582b38b4
+    pauli 9e85841d44c93c74a0db38d5acc198a3e1000d18
+    planck 94cf821f6632282c1f361f66dcae0ab2da0d5c28
+    faraday e82e099a534ff4192d689be43a6c8563ad74d99e
 
 Run from the sibling workspace with Rust 1.97.0 and a fresh pin filename.
 
@@ -595,7 +604,28 @@ and a separately validated execution policy.
 
 ### Phase 8B: Cash and collateral reservation model
 
-Status: Parked until after Gate 3.
+The first offline batch passed 266 crypto tests including 20 new tests,
+formatting, strict Clippy and the atomic_pools demonstration on Rust 1.97.0.
+
+Use riskrt_crypto::collateral::Book for one synthetic paper account,
+one venue and one active package. Open from a trusted frozen snapshot.
+Allocate collateral from total settled USD once. The difference is cash.
+Only available spot lots can be sold. Keep this book isolated from other
+writers, including SpotLedger. Never fund two books from the same balances.
+
+Phase 8A evaluates all four endpoints under every configured shock and
+the unshocked case. Protect the baseline including the policy buffer.
+Reserve only the increase to the largest complete initial or maintenance
+requirement. It includes adverse variation and gross funding debits.
+No sale proceeds or forecast credits are spendable. Spot financing remains
+a diagnostic cost. Cash uses 18-decimal USD atoms. Quote and fee budgets
+round up to cents. Sell fees use the greater of mark and limit.
+
+A trusted ReleaseUnsent reference covers both legs. Freeze is irreversible
+in this model. Expiry alone never releases a hold. Compare every receipt
+against an independent complete event stream. The caller owns input
+integrity and persistence. There is no disk journal, approval, fill posting
+or execution path here. Gate 3 covers the existing spot system separately.
 
 Objectives:
 
@@ -620,7 +650,7 @@ Completion criteria:
 
 ### Phase 9: Durable multi-leg approval issuance
 
-Status: Parked until after Gate 3.
+Planned after Phase 8B.
 
 Objectives:
 
@@ -911,6 +941,8 @@ cargo run --offline --locked \
 cargo run --offline --locked \
     -p riskrt-crypto \
     --example basis_carry
+
+cargo run --offline --locked -p riskrt-crypto --example atomic_pools
 ```
 
 Planck integration checks:
@@ -976,9 +1008,9 @@ Coordinate toolchain changes across repositories.
 
 ## 12. Immediate next development priorities
 
-1. Preserve Gate 3 evidence and verify both account cases on ASUS.
-2. Close Gate 3 before changing the reservation model.
-3. Resume Phase 8B collateral work and Phase 9 durable multi-leg approvals.
+1. Retain the accepted Gate 3 pins and local evidence.
+2. Add exclusive durable ownership and crash recovery to Phase 8B.
+3. Start Phase 9 approvals only after reservation recovery is verified.
 4. Evaluate exit rules in Dirac paper research before considering live use.
    Include executable spread, fees, funding, time limits and hedge failure.
    Keep independent risk limits and execution claims separate from signals.
