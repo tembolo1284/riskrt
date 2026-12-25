@@ -1,7 +1,7 @@
 # riskrt Cryptocurrency Development Roadmap
 
 Last updated: 2026-12-25
-Development session: Part 2, Phase 9 paper leg consumption
+Development session: Part 2, Phase 9 paper claims
 Ecosystem integration design: Revision 0.5
 
 Cross-project priorities are governed by the canonical
@@ -730,8 +730,13 @@ Batch 2 implements [single-use per-leg consumption](package-consumption.md)
 on the published Batch 1 revision a0bc5462c401717f24a456b2f3106ccfd7f42eda.
 Both execution orders, partial restart, duplicate refusal, expiry, freeze,
 rollback, live process termination and interrupted writes are covered.
-The next step is verified paper claim integration. Pauli retains claim
-and transport ownership. Coinbase replay evidence stays isolated.
+Batch 3 adds [verified paper claims](package-consumption.md#verified-paper-claims)
+on 0951bacb6e6cf6863ee5057b864c40ddd5818768. Pauli owns submission claims
+and transport. The adapter checks each consumed plan against locked Pauli
+journals and an observed Planck acceptance. Loopback tests cover both
+orders, duplicates, damaged or contradictory evidence, interruption and
+restart. Managed Gates 2 and 3 still cover spot only. The paired venue
+catalog is synthetic. Coinbase replay remains separate.
 
 Objectives:
 
@@ -1093,7 +1098,7 @@ Coordinate toolchain changes across repositories.
 
 1. Retain the accepted Gate 3 pins and local evidence.
 2. Retain independent checkpoints and rehearse recovery for paper packages.
-3. Bind paper leg evidence to Pauli claims before Phase 10 hedge recovery.
+3. Begin Phase 10 with durable cumulative fills and unmatched exposure.
 4. Evaluate exit rules in Dirac paper research before considering live use.
    Include executable spread, fees, funding, time limits and hedge failure.
    Keep independent risk limits and execution claims separate from signals.

@@ -95,12 +95,26 @@ pub(super) fn retained(root: &Path, h: &[u8], create: bool, write: bool) -> Resu
     Stream::open(root.join("checkpoints.bin"), b"R9AK0001", h, create, write)
 }
 impl Config {
+    /// Separate an adapter's three package streams from legacy paper books.
+    /// A pin binds configuration. It does not authenticate external evidence.
+    pub fn with_adapter_pin(mut self, pin: [u8; 32]) -> Result<Self> {
+        if pin == [0; 32] || self.checkpoint.package_pin.is_some() {
+            return Err(Error::Binding);
+        }
+        self.checkpoint.package_pin = Some(pin);
+        Ok(self)
+    }
+
     fn initial(&self) -> Result<(State, Vec<u8>)> {
         if self.policy_version == 0 {
             return Err(Error::Binding);
         }
         let (book, mut header) = prepare(&self.opening, self.capacity, Some(&self.checkpoint))?;
         header.extend_from_slice(&self.policy_version.to_le_bytes());
+        if let Some(pin) = self.checkpoint.package_pin {
+            header.extend_from_slice(b"R9P1");
+            header.extend_from_slice(&pin);
+        }
         Ok((State::new(book, self), header))
     }
     fn load(&self, path: &Path, minimum: u64, create: bool, write: bool) -> Result<Issuer> {

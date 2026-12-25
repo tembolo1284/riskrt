@@ -1,0 +1,191 @@
+//! One managed paper pair. No network calls or automatic resubmission.
+mod binding;
+mod evidence;
+pub use binding::{Channel, Route, client_id};
+use evidence::Evidence;
+use pauli_planck::{PaperPlan, PlanckError};
+use riskrt_crypto::collateral::{
+    Record,
+    durable::{self, packages::*},
+};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug)]
+pub enum Error {
+    Risk(durable::Error),
+    Pauli(PlanckError),
+    Route,
+    Order,
+    Evidence,
+    Unresolved,
+    Clock,
+}
+pub type Result<T> = std::result::Result<T, Error>;
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "paper pair {self:?}")
+    }
+}
+impl std::error::Error for Error {}
+impl From<durable::Error> for Error {
+    fn from(e: durable::Error) -> Self {
+        Self::Risk(e)
+    }
+}
+impl From<PlanckError> for Error {
+    fn from(e: PlanckError) -> Self {
+        Self::Pauli(e)
+    }
+}
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Self::Pauli(e.into())
+    }
+}
+
+fn now() -> Result<u64> {
+    crate::gate::unix_millis().map_err(|_| Error::Clock)
+}
+fn deadline(a: &Approval) -> Result<u64> {
+    a.expires_at().checked_mul(1000).ok_or(Error::Clock)
+}
+
+/// Use a fresh risk history and two independently registered Pauli clients.
+/// The caller is responsible for provenance of the opening, route and journals.
+pub struct Desk {
+    config: Config,
+    route: Route,
+    request: Request,
+    root: PathBuf,
+}
+
+impl Desk {
+    pub fn new(c: Config, route: Route, request: Request, root: &Path) -> Result<Self> {
+        if !std::fs::symlink_metadata(root)?.is_dir() {
+            return Err(Error::Route);
+        }
+        Ok(Self {
+            config: route.bind(c)?,
+            route,
+            request,
+            root: root.canonicalize()?,
+        })
+    }
+    pub fn create(&self, path: &Path) -> Result<Book<'_>> {
+        let _locks = self.audit(&Progress {
+            sequence: 0,
+            at: 0,
+            spot: None,
+            linear: None,
+        })?;
+        Ok(Book {
+            desk: self,
+            issuer: self.config.create(path)?,
+        })
+    }
+    pub fn recover(&self, path: &Path, floor: u64) -> Result<Book<'_>> {
+        let book = Book {
+            desk: self,
+            issuer: self.config.recover(path, floor)?,
+        };
+        book.check()?;
+        Ok(book)
+    }
+    pub fn retained_sequence(&self) -> Result<u64> {
+        Ok(self.config.retained_sequence()?)
+    }
+    /// Risk-only diagnostics remain available when venue evidence is unusable.
+    pub fn inspect(&self, path: &Path, floor: u64) -> Result<Snapshot> {
+        Ok(self.config.inspect(path, floor, now()? / 1000)?)
+    }
+    pub fn freeze(&self, path: &Path, floor: u64, a: &Approval) -> Result<Record> {
+        Ok(self.config.recover(path, floor)?.freeze(a, now()? / 1000)?)
+    }
+    fn audit(&self, p: &Progress) -> Result<[Evidence; 2]> {
+        let s = Evidence::read(self, Role::Spot, p.spot.as_ref())?;
+        let l = Evidence::read(self, Role::Linear, p.linear.as_ref())?;
+        if s.order_id.is_some() && s.order_id == l.order_id {
+            return Err(Error::Evidence);
+        }
+        Ok([s, l])
+    }
+}
+
+pub struct Book<'a> {
+    desk: &'a Desk,
+    issuer: Issuer,
+}
+fn index(role: Role) -> usize {
+    match role {
+        Role::Spot => 0,
+        Role::Linear => 1,
+    }
+}
+
+impl Book<'_> {
+    pub fn progress(&self) -> Result<Progress> {
+        Ok(self.issuer.progress(now()? / 1000)?)
+    }
+    pub fn snapshot(&self) -> Result<Snapshot> {
+        Ok(self.issuer.snapshot(now()? / 1000)?)
+    }
+
+    fn check(&self) -> Result<[Evidence; 2]> {
+        if self
+            .snapshot()?
+            .latest
+            .is_some_and(|d| d.approval.request() != &self.desk.request)
+        {
+            return Err(Error::Order);
+        }
+        self.desk.audit(&self.progress()?)
+    }
+
+    pub fn issue(&mut self) -> Result<Decision> {
+        let _locks = self.check()?;
+        Ok(self.issuer.issue(&self.desk.request, now()? / 1000)?)
+    }
+
+    /// Only a verified never-sent pair may use the existing release path.
+    pub fn release_unsent(&mut self, a: &Approval, proof: &str) -> Result<Record> {
+        let _locks = self.check()?;
+        Ok(self.issuer.release_unsent(a, proof, now()? / 1000)?)
+    }
+
+    /// Consume before exposing a single unapproved Pauli plan. If a result is
+    /// lost, inspect and reconcile. There is deliberately no way to reprint it.
+    pub fn consume(&mut self, a: &Approval, role: Role, lifetime_ms: u64) -> Result<PaperPlan> {
+        let locks = self.check()?;
+        let e = &locks[index(role)];
+        let plan = PaperPlan::prepare(&e.orders, &e.reports, 1, lifetime_ms)?;
+        let end = deadline(a)?;
+        let at = now()?;
+        if plan.expires_ms() > end || at >= plan.expires_ms() {
+            return Err(Error::Clock);
+        }
+        self.issuer
+            .consume(a, &a.instruction(role), plan.digest(), at / 1000)?;
+        let after = now().map_err(|_| Error::Unresolved)?;
+        if after < at || after >= plan.expires_ms() {
+            return Err(Error::Unresolved);
+        }
+        Ok(plan)
+    }
+
+    /// Revalidate both histories even for exact duplicate delivery.
+    pub fn record(&mut self, role: Role) -> Result<Acceptance> {
+        let locks = self.check()?;
+        let reference = locks[index(role)]
+            .reference
+            .as_deref()
+            .ok_or(Error::Unresolved)?;
+        let progress = self.progress()?;
+        let used = &progress.record(role).ok_or(Error::Unresolved)?.consumption;
+        Ok(self
+            .issuer
+            .record_paper_acceptance(used, reference, now()? / 1000)?)
+    }
+}

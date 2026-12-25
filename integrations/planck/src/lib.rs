@@ -15,6 +15,8 @@ mod evidence;
 
 pub mod dirac;
 pub mod gate;
+#[cfg(unix)]
+pub mod package;
 
 use std::fmt;
 
