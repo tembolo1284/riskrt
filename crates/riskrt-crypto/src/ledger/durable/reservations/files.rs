@@ -1,126 +1,93 @@
-use super::super::journal::FrameJournal;
-use super::{Error, Result, codec};
+use super::{
+    Checkpoint, Error, Result, checkpoint, codec,
+    stream::{self, Stream},
+};
 use crate::collateral::Record;
-use std::fs::{self, DirBuilder, File};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-use std::path::{Path, PathBuf};
-
-const COMMANDS: &str = "commands.bin";
-const RECEIPTS: &str = "receipts.bin";
-
-fn directory(p: &Path) -> Result<()> {
-    let m = fs::symlink_metadata(p)?;
-    if !m.is_dir() || m.mode() & 0o077 != 0 {
-        return Err(Error::UnsafePath);
-    }
-    Ok(())
-}
-
-fn stamp(p: &Path) -> Result<(i64, i64)> {
-    let m = fs::symlink_metadata(p)?;
-    if !m.is_file() || m.nlink() != 1 {
-        return Err(Error::UnsafePath);
-    }
-    Ok((m.ctime(), m.ctime_nsec()))
-}
-
-fn packet(seq: u64, tag: u8, bytes: &[u8]) -> Vec<u8> {
-    let mut v = seq.to_le_bytes().to_vec();
-    v.push(tag);
-    v.extend_from_slice(bytes);
-    v
-}
-
-fn connect(
-    p: &Path,
-    magic: &[u8; 8],
-    header: &[u8],
-    create: bool,
-    write: bool,
-) -> Result<FrameJournal> {
-    let mut f = if create {
-        FrameJournal::create(p, magic)?
-    } else {
-        stamp(p)?;
-        FrameJournal::open(p, write, magic)?
-    };
-    // Funding plans can span several 4096-byte frames.
-    for part in header.chunks(4000) {
-        let want = packet(f.next_sequence(), b'H', part);
-        if create {
-            f.append(&want)?;
-        } else if f.read_next()?.as_ref() != Some(&want) {
-            return Err(Error::Binding);
-        }
-    }
-    Ok(f)
-}
+use std::path::Path;
 
 pub(super) struct Files {
-    root: PathBuf,
-    commands: FrameJournal,
-    receipts: FrameJournal,
-    stamps: [(i64, i64); 2],
+    commands: Stream,
+    receipts: Stream,
+    retained: Option<Stream>,
 }
 
 impl Files {
-    pub fn open(p: &Path, header: &[u8], create: bool, write: bool) -> Result<Self> {
-        if create {
-            DirBuilder::new().mode(0o700).create(p)?;
-            let parent = p
-                .parent()
-                .filter(|x| !x.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            File::open(parent)?.sync_all()?;
+    pub fn open(
+        path: &Path,
+        header: &[u8],
+        create: bool,
+        write: bool,
+        cp: Option<&Checkpoint>,
+    ) -> Result<Self> {
+        let root = stream::target(path, create)?;
+        let other = cp
+            .map(|c| stream::target(&c.directory, create))
+            .transpose()?;
+        if other
+            .as_ref()
+            .is_some_and(|p| p.starts_with(&root) || root.starts_with(p))
+        {
+            return Err(Error::UnsafePath);
         }
-        directory(p)?;
-        let root = fs::canonicalize(p)?;
-        let a = root.join(COMMANDS);
-        let b = root.join(RECEIPTS);
-        let commands = connect(&a, b"R8BC0001", header, create, write)?;
-        let receipts = connect(&b, b"R8BR0001", header, create, write)?;
+        if create {
+            stream::initialize(&root)?;
+            if let Some(p) = &other {
+                stream::initialize(p)?;
+            }
+        }
+        // v2 cannot be opened with a v1 writer, even if retention disappears.
+        let (a, b) = if cp.is_some() {
+            (b"R8BC0002", b"R8BR0002")
+        } else {
+            (b"R8BC0001", b"R8BR0001")
+        };
+        let commands = Stream::open(root.join("commands.bin"), a, header, create, write)?;
+        let receipts = Stream::open(root.join("receipts.bin"), b, header, create, write)?;
+        let retained = other
+            .map(|p| checkpoint::open(&p, header, create, write))
+            .transpose()?;
         Ok(Self {
-            root,
             commands,
             receipts,
-            stamps: [stamp(&a)?, stamp(&b)?],
+            retained,
         })
     }
 
     pub fn check(&self, resync: bool) -> Result<()> {
-        directory(&self.root)?;
-        let a = self.root.join(COMMANDS);
-        let b = self.root.join(RECEIPTS);
-        self.commands.verify_path(&a, resync)?;
-        self.receipts.verify_path(&b, resync)?;
-        if self.stamps != [stamp(&a)?, stamp(&b)?] {
-            return Err(Error::Diverged);
+        self.commands.check(resync)?;
+        self.receipts.check(resync)?;
+        if let Some(k) = &self.retained {
+            k.check(resync)?;
         }
         Ok(())
     }
 
     pub fn next(&mut self) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
-        match (self.commands.read_next()?, self.receipts.read_next()?) {
-            (None, None) => Ok(None),
-            (Some(a), Some(b)) if a.get(8) == Some(&b'C') && b.get(8) == Some(&b'R') => {
-                Ok(Some((a[9..].to_vec(), b[9..].to_vec())))
+        let pair = match (self.commands.read(b'C')?, self.receipts.read(b'R')?) {
+            (None, None) => None,
+            (Some(c), Some(r)) => Some((c, r)),
+            _ => return Err(Error::Diverged),
+        };
+        if let Some(k) = &mut self.retained {
+            match (&pair, k.read(b'K')?) {
+                (None, None) => {}
+                (None, Some(_)) => return Err(Error::Rollback),
+                (Some((c, r)), Some(data)) if checkpoint::encode(c, r)? == data => {}
+                _ => return Err(Error::Diverged),
             }
-            _ => Err(Error::Diverged),
         }
+        Ok(pair)
     }
 
     pub fn append(&mut self, row: &Record) -> Result<()> {
-        let mut data = codec::command(&row.event);
-        let seq = self.commands.next_sequence();
-        let cmd = packet(seq, b'C', &data);
-        codec::balances(&mut data, &row.after);
-        let receipt = packet(seq, b'R', &data);
-        self.commands.append(&cmd)?;
-        self.receipts.append(&receipt)?;
-        self.stamps = [
-            stamp(&self.root.join(COMMANDS))?,
-            stamp(&self.root.join(RECEIPTS))?,
-        ];
+        let command = codec::command(&row.event);
+        let mut receipt = command.clone();
+        codec::balances(&mut receipt, &row.after);
+        self.commands.append(b'C', &command)?;
+        self.receipts.append(b'R', &receipt)?;
+        if let Some(k) = &mut self.retained {
+            k.append(b'K', &checkpoint::encode(&command, &receipt)?)?;
+        }
         self.check(false)
     }
 }

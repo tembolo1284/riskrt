@@ -1,7 +1,7 @@
 # riskrt Cryptocurrency Development Roadmap
 
 Last updated: 2026-12-25
-Development session: Part 2, Phase 8B durable paper reservations
+Development session: Part 2, Phase 8B independent paper checkpoints
 Ecosystem integration design: Revision 0.5
 
 Cross-project priorities are governed by the canonical
@@ -88,7 +88,7 @@ Status definitions:
 | 6 | Multi-leg fill endpoint risk | Validated |
 | 7 | Funding and financing forecasts | Implemented |
 | 8A | Stressed collateral adequacy | Implemented |
-| 8B | Cash and collateral reservation model | Durable paper model implemented |
+| 8B | Cash and collateral reservation model | Independent paper checkpoints implemented |
 | 9 | Durable multi-leg approval issuance | Planned after Phase 8B |
 | 10 | Partial-fill hedge completion and recovery | Planned |
 | 11 | Realized funding and settlement accounting | Planned |
@@ -652,6 +652,18 @@ delivery, inventory, split writes, framing damage and rollback checks.
 On Linux a Bash child with a 1 KiB file limit forces a short receipt write.
 The demo retains a frozen synthetic hold in a new directory.
 
+#### Batch 3, independent paper checkpoints
+
+Built on ccde329. The optional v2 Checkpoint API retains each accepted
+command and receipt in a separately locked journal. A mismatched prefix,
+an incomplete write or a missing checkpoint blocks recovery. The v1
+format remains available for existing books. See the
+[paper reservation recovery procedure](reservation-recovery.md).
+
+The Linux tests cover a process kill after freeze, a short checkpoint
+write during release, rollback, conflicting histories, lock contention
+and recovery from a matching backup. No new trading authority is issued.
+
 Objectives:
 
 - Independently funded resource pools.
@@ -968,6 +980,7 @@ cargo run --offline --locked \
     --example basis_carry
 
 cargo run --offline --locked -p riskrt-crypto --example atomic_pools
+cargo run --offline --locked -p riskrt-crypto --example checkpoint_pools -- "$(mktemp -d)/drill"
 cargo run --offline --locked -p riskrt-crypto --example durable_pools -- "$(mktemp -d)/book"
 ```
 
@@ -1035,7 +1048,7 @@ Coordinate toolchain changes across repositories.
 ## 12. Immediate next development priorities
 
 1. Retain the accepted Gate 3 pins and local evidence.
-2. Verify independent checkpoint retention and recovery procedures.
+2. Retain independent checkpoints and rehearse recovery for paper packages.
 3. Start Phase 9 approvals only after reservation recovery is verified.
 4. Evaluate exit rules in Dirac paper research before considering live use.
    Include executable spread, fees, funding, time limits and hedge failure.

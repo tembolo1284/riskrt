@@ -1,15 +1,17 @@
-//! Paper-only paired command and receipt journals. No execution authority.
-//! Use a trusted local directory and one canonical path per account.
+//! Durable paper reservations. Use Checkpoint for independent retention.
+//! One trusted account owner and local Unix file locking are required.
 use super::DurableLedgerError;
-use crate::collateral;
-use std::io;
+use crate::collateral::{self, Book, Event, Opening, Record, View};
+use std::{io, path::Path};
 
+mod checkpoint;
 mod codec;
 mod files;
 mod header;
-use crate::collateral::{Book, Event, Opening, Record, View};
+mod stream;
+
+pub use checkpoint::Checkpoint;
 use files::Files;
-use std::path::Path;
 
 #[derive(Debug)]
 pub enum Error {
@@ -48,8 +50,42 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
-
 pub type Result<T> = std::result::Result<T, Error>;
+
+fn prepare(o: &Opening, capacity: usize, cp: Option<&Checkpoint>) -> Result<(Book, Vec<u8>)> {
+    if o.universe.linear.len() > 256 || capacity > 65_536 {
+        return Err(collateral::Error::Capacity.into());
+    }
+    let book = Book::open(o.clone(), capacity)?;
+    let mut header = header::encode(o, capacity, book.view());
+    if let Some(c) = cp {
+        header.extend_from_slice(&c.history.to_le_bytes());
+    }
+    Ok((book, header))
+}
+
+fn replay(book: &mut Book, o: &Opening, command: &[u8], receipt: &[u8]) -> Result<()> {
+    let event = codec::decode(command, o)?;
+    if event.sequence
+        != book
+            .view()
+            .sequence
+            .checked_add(1)
+            .ok_or(Error::InvalidRecord)?
+    {
+        return Err(Error::Diverged);
+    }
+    let row = book.apply(event)?;
+    let mut expected = codec::command(&row.event);
+    if expected != command {
+        return Err(Error::InvalidRecord);
+    }
+    codec::balances(&mut expected, &row.after);
+    if expected != receipt {
+        return Err(Error::Diverged);
+    }
+    Ok(())
+}
 
 /// An exclusive paper writer. Any ambiguous write invalidates this handle.
 pub struct Store {
@@ -58,19 +94,19 @@ pub struct Store {
 }
 
 impl Store {
-    /// Create a new private directory. An existing path is never reused.
+    /// Create a fresh two-file v1 book. For v2 use Checkpoint::create.
     pub fn create(path: impl AsRef<Path>, opening: Opening, capacity: usize) -> Result<Self> {
-        Self::load(path.as_ref(), opening, capacity, 0, true, true)
+        Self::load(path.as_ref(), opening, capacity, 0, true, true, None)
     }
 
-    /// Supply the original opening and the last independently confirmed sequence.
+    /// Recover v1 using an independently retained minimum sequence.
     pub fn recover(
         path: impl AsRef<Path>,
         opening: Opening,
         capacity: usize,
         minimum: u64,
     ) -> Result<Self> {
-        Self::load(path.as_ref(), opening, capacity, minimum, false, true)
+        Self::load(path.as_ref(), opening, capacity, minimum, false, true, None)
     }
 
     fn load(
@@ -80,34 +116,13 @@ impl Store {
         minimum: u64,
         create: bool,
         write: bool,
+        cp: Option<&Checkpoint>,
     ) -> Result<Self> {
-        if o.universe.linear.len() > 256 || capacity > 65_536 {
-            return Err(crate::collateral::Error::Capacity.into());
-        }
-        let mut book = Book::open(o.clone(), capacity)?;
-        let header = header::encode(&o, capacity, book.view());
-        let mut files = Files::open(path, &header, create, write)?;
+        let (mut book, header) = prepare(&o, capacity, cp)?;
+        let mut files = Files::open(path, &header, create, write, cp)?;
         if !create {
             while let Some((command, receipt)) = files.next()? {
-                let event = codec::decode(&command, &o)?;
-                if event.sequence
-                    != book
-                        .view()
-                        .sequence
-                        .checked_add(1)
-                        .ok_or(Error::InvalidRecord)?
-                {
-                    return Err(Error::Diverged);
-                }
-                let row = book.apply(event)?;
-                let mut expected = codec::command(&row.event);
-                if expected != command {
-                    return Err(Error::InvalidRecord);
-                }
-                codec::balances(&mut expected, &row.after);
-                if receipt != expected {
-                    return Err(Error::Diverged);
-                }
+                replay(&mut book, &o, &command, &receipt)?;
             }
         }
         if book.view().sequence < minimum {
@@ -127,7 +142,7 @@ impl Store {
     }
 
     pub fn apply(&mut self, event: Event) -> Result<Record> {
-        // Keep the candidate inaccessible until both syncs succeed.
+        // Publish only after every required journal has been synchronized.
         let mut book = self.book.take().ok_or(Error::Poisoned)?;
         self.files.check(false)?;
         let fresh = event.sequence > book.view().sequence;
@@ -146,13 +161,21 @@ impl Store {
     }
 }
 
-/// Shared lock, complete validation and a detached balance snapshot.
+/// Shared-lock inspection of v1. For v2 use Checkpoint::inspect.
 pub fn inspect(
     path: impl AsRef<Path>,
     opening: Opening,
     capacity: usize,
     minimum: u64,
 ) -> Result<View> {
-    let store = Store::load(path.as_ref(), opening, capacity, minimum, false, false)?;
+    let store = Store::load(
+        path.as_ref(),
+        opening,
+        capacity,
+        minimum,
+        false,
+        false,
+        None,
+    )?;
     Ok(store.view()?.clone())
 }

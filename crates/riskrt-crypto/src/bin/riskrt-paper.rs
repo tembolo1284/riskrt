@@ -2,7 +2,7 @@
 //!
 //! Usage:
 //!
-//! riskrt-paper <journal-path> <request-path>
+//! `riskrt-paper <journal-path> <request-path>`
 //!
 //! Exactly one JSON response is written to stdout.
 //!
