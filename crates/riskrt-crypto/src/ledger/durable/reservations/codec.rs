@@ -45,13 +45,13 @@ pub(super) fn command(e: &Event) -> Vec<u8> {
     b
 }
 
-fn take<const N: usize>(r: &mut &[u8]) -> Result<[u8; N]> {
+pub(super) fn take<const N: usize>(r: &mut &[u8]) -> Result<[u8; N]> {
     let mut bytes = [0; N];
     r.read_exact(&mut bytes).map_err(|_| Error::InvalidRecord)?;
     Ok(bytes)
 }
 
-fn string(r: &mut &[u8]) -> Result<String> {
+pub(super) fn string(r: &mut &[u8]) -> Result<String> {
     let n = u64::from_le_bytes(take(r)?);
     if !(1..=128).contains(&n) {
         return Err(Error::InvalidRecord);

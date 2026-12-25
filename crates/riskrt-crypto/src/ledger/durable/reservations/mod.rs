@@ -8,6 +8,7 @@ mod checkpoint;
 mod codec;
 mod files;
 mod header;
+pub mod packages;
 mod stream;
 
 pub use checkpoint::Checkpoint;
@@ -119,7 +120,7 @@ impl Store {
         cp: Option<&Checkpoint>,
     ) -> Result<Self> {
         let (mut book, header) = prepare(&o, capacity, cp)?;
-        let mut files = Files::open(path, &header, create, write, cp)?;
+        let mut files = Files::open(path, &header, create, write, files::Domain::Pools(cp))?;
         if !create {
             while let Some((command, receipt)) = files.next()? {
                 replay(&mut book, &o, &command, &receipt)?;

@@ -1,0 +1,152 @@
+use super::{Approval, Config, Decision, Error, Request, Result, Risk, Status, wire};
+use crate::approval::{MAX_APPROVAL_LIFETIME_SECONDS, valid_identifier};
+use crate::collateral::{Action, Book, Event, Record, View};
+use crate::math::inside_collar;
+
+// Book is the sole balance owner. The index retains request tombstones.
+pub(super) struct State {
+    book: Book,
+    config: Config,
+    issued: Vec<Approval>,
+}
+impl State {
+    pub fn new(book: Book, c: &Config) -> Self {
+        Self {
+            book,
+            config: c.clone(),
+            issued: Vec::new(),
+        }
+    }
+    pub fn view(&self) -> &View {
+        self.book.view()
+    }
+    fn check(&self, r: &Request, now: u64) -> Result<()> {
+        if r.version != 1 || r.policy_version != self.config.policy_version {
+            return Err(Risk::Version.into());
+        }
+        if r.history != self.config.checkpoint.history {
+            return Err(Error::Binding);
+        }
+        let p = &r.package;
+        let (s, l) = (&r.spot, &r.linear);
+        if ![
+            &p.id,
+            &r.proposal_id,
+            &s.leg_id,
+            &l.leg_id,
+            &s.client_order_id,
+            &l.client_order_id,
+        ]
+        .iter()
+        .all(|v| valid_identifier(v))
+            || r.proposal_digest == [0; 32]
+            || s.leg_id == l.leg_id
+            || s.client_order_id == l.client_order_id
+        {
+            return Err(Risk::Identity.into());
+        }
+        for a in &self.issued {
+            let old = a.request();
+            if old.package.id == p.id
+                || old.proposal_id == r.proposal_id
+                || old.proposal_digest == r.proposal_digest
+                || [&old.spot, &old.linear].iter().any(|x| {
+                    x.client_order_id == s.client_order_id || x.client_order_id == l.client_order_id
+                })
+            {
+                return Err(Risk::Duplicate.into());
+            }
+        }
+        let ttl = r
+            .requested_expires_at
+            .checked_sub(r.proposed_at)
+            .ok_or(Risk::Time)?;
+        if r.proposed_at == 0
+            || r.proposed_at > now
+            || now >= r.requested_expires_at
+            || ttl > MAX_APPROVAL_LIFETIME_SECONDS
+        {
+            return Err(Risk::Time.into());
+        }
+        let o = &self.config.opening;
+        let mark = o
+            .snapshot
+            .linear
+            .get(&p.change.instrument_id)
+            .ok_or(Risk::Scope)?
+            .mark
+            .mark_ticks;
+        let ticks = r.linear_limit_ticks;
+        // No reserve for derivative entry slippage in this paper model.
+        if ticks == 0
+            || !inside_collar(ticks, mark, o.collar_bps)
+            || (p.change.contracts_delta < 0 && ticks < mark)
+            || (p.change.contracts_delta > 0 && ticks > mark)
+        {
+            return Err(Risk::Price.into());
+        }
+        Ok(())
+    }
+    pub fn apply(&mut self, r: &Request, action: Action, at: u64) -> Result<Record> {
+        let issue = action == Action::Reserve;
+        if issue {
+            self.check(r, at)?
+        } else if self.issued.last().map(Approval::request) != Some(r) {
+            return Err(Risk::Conflict.into());
+        }
+        let event = Event {
+            sequence: self.view().sequence.checked_add(1).ok_or(Risk::Overflow)?,
+            at,
+            package: r.package.clone(),
+            action,
+        };
+        let row = self.book.apply(event)?.clone();
+        if issue {
+            self.issued.push(Approval {
+                request: r.clone(),
+                reservation: row.clone(),
+            })
+        }
+        Ok(row)
+    }
+    // With one active package, its only possible successor is its closure.
+    fn successor(&self, a: &Approval) -> Option<&Record> {
+        self.book.records().get(a.id().1 as usize)
+    }
+    pub fn terminal(&self, a: &Approval) -> Result<Option<&Record>> {
+        if !self.issued.contains(a) {
+            return Err(Risk::Conflict.into());
+        }
+        Ok(self.successor(a))
+    }
+    fn decision(&self, a: &Approval, now: u64) -> Decision {
+        let status = match self.successor(a) {
+            Some(row) if row.event.action == Action::Freeze => Status::Frozen,
+            Some(_) => Status::Released,
+            None if now >= a.expires_at() => Status::ExpiredHeld,
+            None => Status::Reserved,
+        };
+        Decision {
+            approval: a.clone(),
+            status,
+        }
+    }
+    pub fn latest(&self, now: u64) -> Option<Decision> {
+        self.issued.last().map(|a| self.decision(a, now))
+    }
+    pub fn lookup(&self, id: &str, now: u64) -> Option<Decision> {
+        self.issued
+            .iter()
+            .find(|a| a.request.package.id == id)
+            .map(|a| self.decision(a, now))
+    }
+    pub fn replay(&mut self, c: &[u8], receipt: &[u8]) -> Result<()> {
+        let (r, event) = wire::decode(c, &self.config.opening)?;
+        let row = self.apply(&r, event.action, event.at)?;
+        let (expected, result) = wire::encode(&r, &row);
+        if expected != c || result != receipt {
+            return Err(Error::Diverged);
+        }
+        Ok(())
+    }
+}

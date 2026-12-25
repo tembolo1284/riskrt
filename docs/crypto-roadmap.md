@@ -1,7 +1,7 @@
 # riskrt Cryptocurrency Development Roadmap
 
 Last updated: 2026-12-25
-Development session: Part 2, Phase 8B independent paper checkpoints
+Development session: Part 2, Phase 9 paper package issuance
 Ecosystem integration design: Revision 0.5
 
 Cross-project priorities are governed by the canonical
@@ -89,7 +89,7 @@ Status definitions:
 | 7 | Funding and financing forecasts | Implemented |
 | 8A | Stressed collateral adequacy | Implemented |
 | 8B | Cash and collateral reservation model | Independent paper checkpoints implemented |
-| 9 | Durable multi-leg approval issuance | Planned after Phase 8B |
+| 9 | Durable multi-leg approval issuance | Paper issuance implemented, per-leg consumption pending |
 | 10 | Partial-fill hedge completion and recovery | Planned |
 | 11 | Realized funding and settlement accounting | Planned |
 | 12 | Options and volatility risk | Planned |
@@ -687,7 +687,47 @@ Completion criteria:
 
 ### Phase 9: Durable multi-leg approval issuance
 
-Planned after Phase 8B.
+Batch 1 builds on the independently retained Phase 8B book at
+773e55328fa7c500d2426f24c734f8c1f013a4bc. On Unix use
+`collateral::durable::packages::Config` with a fresh primary,
+a separate trusted checkpoint directory, a unique nonzero history,
+a positive policy version and a reconciled paper opening. Keep the
+opening, policy, history and minimum sequence independently. Follow
+[reservation recovery](reservation-recovery.md) for storage precautions.
+Use the package API for every read and write. Never duplicate an account
+budget across histories. A simultaneous rollback of all three streams
+requires an external sequence floor to detect.
+
+A version 1 request binds one spot and one linear USD limit leg to
+a proposal, signed sizes, products, limits, post-only flags, client
+IDs, scope and versions. Leg names are local to a proposal. Package,
+proposal, digest and client identities stay reserved within the history.
+The trusted caller supplies the clock, verified proposal digest and
+evidence that neither leg was sent. These inputs are not authenticated
+by riskrt. The issuing book checks the frozen opening, all four exposure
+endpoints, funding, stress, fees, inventory and cash. Both limits must
+pass the collar. The linear limit must also be at least the mark for
+sales or at most the mark for buys because the model has no derivative
+entry slippage allowance.
+
+Each issue records one approval and hold together. The history ID and
+issue sequence identify the receipt. One package can be active at a time.
+Requests last at most 300 seconds from proposal time. Expiry is exclusive
+and capped by evidence freshness and the review horizon. Read status
+using trusted nondecreasing Unix seconds. A duplicate returns the original
+receipt with status as of the supplied time. Expiry retains resources.
+Release requires a unique unsent reference. Freeze on uncertainty and
+stop. No automatic retry, release, order, fill, or wallet posting.
+
+R9A streams require all three synchronized files. R8B formats remain
+separate. Recover only from matching histories. Refusals cover valid
+frames spliced across proposals, stale copies, corruption, a killed
+writer, and short writes in each file. Run the synthetic example with
+
+    cargo run --locked --offline -p riskrt-crypto --example package_issuance -- "$(mktemp -d)/demo"
+
+Batch 2 will address single-use per-leg consumption. Pauli retains claim
+and transport ownership. Coinbase replay evidence stays isolated.
 
 Objectives:
 
@@ -1049,7 +1089,7 @@ Coordinate toolchain changes across repositories.
 
 1. Retain the accepted Gate 3 pins and local evidence.
 2. Retain independent checkpoints and rehearse recovery for paper packages.
-3. Start Phase 9 approvals only after reservation recovery is verified.
+3. Add durable single-use paper leg consumption with expiry and uncertainty checks.
 4. Evaluate exit rules in Dirac paper research before considering live use.
    Include executable spread, fees, funding, time limits and hedge failure.
    Keep independent risk limits and execution claims separate from signals.

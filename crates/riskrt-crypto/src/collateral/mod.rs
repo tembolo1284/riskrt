@@ -1,6 +1,6 @@
 //! Paper reservations for a single reconciled account. Book is in memory.
 //! On Unix, durable::Store adds exclusive ownership and recovery.
-//! No transport, approval issuance or fill settlement.
+//! On Unix, durable::packages issues paired paper approvals. No transport or fill settlement.
 mod book;
 mod funding;
 mod model;

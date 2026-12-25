@@ -11,14 +11,22 @@ pub(super) struct Files {
     retained: Option<Stream>,
 }
 
+pub(super) enum Domain<'a> {
+    Pools(Option<&'a Checkpoint>),
+    Packages(&'a Checkpoint),
+}
 impl Files {
     pub fn open(
         path: &Path,
         header: &[u8],
         create: bool,
         write: bool,
-        cp: Option<&Checkpoint>,
+        domain: Domain<'_>,
     ) -> Result<Self> {
+        let cp = match domain {
+            Domain::Pools(c) => c,
+            Domain::Packages(c) => Some(c),
+        };
         let root = stream::target(path, create)?;
         let other = cp
             .map(|c| stream::target(&c.directory, create))
@@ -36,7 +44,9 @@ impl Files {
             }
         }
         // v2 cannot be opened with a v1 writer, even if retention disappears.
-        let (a, b) = if cp.is_some() {
+        let (a, b) = if matches!(domain, Domain::Packages(_)) {
+            (b"R9AC0001", b"R9AR0001")
+        } else if cp.is_some() {
             (b"R8BC0002", b"R8BR0002")
         } else {
             (b"R8BC0001", b"R8BR0001")
@@ -44,7 +54,10 @@ impl Files {
         let commands = Stream::open(root.join("commands.bin"), a, header, create, write)?;
         let receipts = Stream::open(root.join("receipts.bin"), b, header, create, write)?;
         let retained = other
-            .map(|p| checkpoint::open(&p, header, create, write))
+            .map(|p| match domain {
+                Domain::Packages(_) => super::packages::retained(&p, header, create, write),
+                Domain::Pools(_) => checkpoint::open(&p, header, create, write),
+            })
             .transpose()?;
         Ok(Self {
             commands,
@@ -83,10 +96,13 @@ impl Files {
         let command = codec::command(&row.event);
         let mut receipt = command.clone();
         codec::balances(&mut receipt, &row.after);
-        self.commands.append(b'C', &command)?;
-        self.receipts.append(b'R', &receipt)?;
+        self.append_encoded(&command, &receipt)
+    }
+    pub fn append_encoded(&mut self, command: &[u8], receipt: &[u8]) -> Result<()> {
+        self.commands.append(b'C', command)?;
+        self.receipts.append(b'R', receipt)?;
         if let Some(k) = &mut self.retained {
-            k.append(b'K', &checkpoint::encode(&command, &receipt)?)?;
+            k.append(b'K', &checkpoint::encode(command, receipt)?)?;
         }
         self.check(false)
     }
