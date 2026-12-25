@@ -14,6 +14,8 @@ mod journal;
 mod replay;
 
 pub mod paper;
+#[cfg(unix)]
+pub mod reservations;
 
 use std::fmt;
 use std::io;

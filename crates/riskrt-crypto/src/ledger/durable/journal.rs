@@ -140,6 +140,25 @@ impl FrameJournal {
         self.poisoned = true;
     }
 
+    /// Check the locked descriptor against its named path before use.
+    #[cfg(unix)]
+    pub(super) fn verify_path(&self, path: &Path, resync: bool) -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let a = self.file.metadata()?;
+        let b = std::fs::symlink_metadata(path)?;
+        if !b.is_file()
+            || a.nlink() != 1
+            || (a.dev(), a.ino()) != (b.dev(), b.ino())
+            || a.len() != self.end_offset
+        {
+            return Err(Error::ExternalModification);
+        }
+        if self.writable && resync {
+            self.file.sync_all()?;
+        }
+        Ok(())
+    }
+
     fn payload_sequence(payload: &[u8]) -> Result<u64> {
         let bytes: [u8; 8] = payload
             .get(..8)

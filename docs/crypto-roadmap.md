@@ -1,7 +1,7 @@
 # riskrt Cryptocurrency Development Roadmap
 
-Last updated: 2026-12-24
-Development session: Part 2, Phase 8B paper reservations
+Last updated: 2026-12-25
+Development session: Part 2, Phase 8B durable paper reservations
 Ecosystem integration design: Revision 0.5
 
 Cross-project priorities are governed by the canonical
@@ -88,7 +88,7 @@ Status definitions:
 | 6 | Multi-leg fill endpoint risk | Validated |
 | 7 | Funding and financing forecasts | Implemented |
 | 8A | Stressed collateral adequacy | Implemented |
-| 8B | Cash and collateral reservation model | Active, paper model |
+| 8B | Cash and collateral reservation model | Durable paper model implemented |
 | 9 | Durable multi-leg approval issuance | Planned after Phase 8B |
 | 10 | Partial-fill hedge completion and recovery | Planned |
 | 11 | Realized funding and settlement accounting | Planned |
@@ -621,11 +621,36 @@ No sale proceeds or forecast credits are spendable. Spot financing remains
 a diagnostic cost. Cash uses 18-decimal USD atoms. Quote and fee budgets
 round up to cents. Sell fees use the greater of mark and limit.
 
-A trusted ReleaseUnsent reference covers both legs. Freeze is irreversible
-in this model. Expiry alone never releases a hold. Compare every receipt
-against an independent complete event stream. The caller owns input
-integrity and persistence. There is no disk journal, approval, fill posting
-or execution path here. Gate 3 covers the existing spot system separately.
+#### Batch 2, durable paper reservations
+
+Built on f931e4b, including 9abe2b3 and Coinbase intake 6a7d1cc.
+The Unix API is riskrt_crypto::collateral::durable. Store wraps the
+existing Book. Use a trusted local filesystem and one private directory
+per account. Store::create requires a fresh path. Store::recover and
+inspect require the same trusted Opening, package capacity and a minimum
+sequence retained independently. Limits are 256 contracts in the universe
+and 65,536 distinct packages. Only one package may be active.
+
+commands.bin and receipts.bin use the existing length, CRC32, lock and
+sync machinery with distinct versioned headers. Frozen inputs use ordered
+keys and little-endian integers. Both files must agree on the entire
+opening. The receipt includes its command and the computed balances.
+The writer publishes only after synchronizing both files. A failed write
+invalidates the handle. Never retry an uncertain operation automatically.
+Inspection uses shared locks. Recovery refuses an incomplete pair, changed
+inputs or mismatched replay. Preserve both files on failure. Never trim
+or initialize over them. A trusted recovery decision is required.
+
+CRC32 detects accidental damage. Coordinated rollback of both files
+needs the independent minimum sequence. Authentication and off-host
+checkpoint storage remain separate. ReleaseUnsent requires the caller
+to verify neither leg was sent. Freeze survives restart and expiry.
+No approvals, trading, wallet postings or Coinbase-triggered releases.
+
+The new tests include process kill, lock contention, restart, duplicate
+delivery, inventory, split writes, framing damage and rollback checks.
+On Linux a Bash child with a 1 KiB file limit forces a short receipt write.
+The demo retains a frozen synthetic hold in a new directory.
 
 Objectives:
 
@@ -943,6 +968,7 @@ cargo run --offline --locked \
     --example basis_carry
 
 cargo run --offline --locked -p riskrt-crypto --example atomic_pools
+cargo run --offline --locked -p riskrt-crypto --example durable_pools -- "$(mktemp -d)/book"
 ```
 
 Planck integration checks:
@@ -1009,7 +1035,7 @@ Coordinate toolchain changes across repositories.
 ## 12. Immediate next development priorities
 
 1. Retain the accepted Gate 3 pins and local evidence.
-2. Add exclusive durable ownership and crash recovery to Phase 8B.
+2. Verify independent checkpoint retention and recovery procedures.
 3. Start Phase 9 approvals only after reservation recovery is verified.
 4. Evaluate exit rules in Dirac paper research before considering live use.
    Include executable spread, fees, funding, time limits and hedge failure.

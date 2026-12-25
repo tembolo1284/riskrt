@@ -1,10 +1,12 @@
-//! Single-owner, in-memory paper reservations for one reconciled account.
-//! The caller owns the funding evidence and the exclusive account boundary.
-//! No transport, approval issuance, durable storage or fill settlement.
+//! Paper reservations for a single reconciled account. Book is in memory.
+//! On Unix, durable::Store adds exclusive ownership and recovery.
+//! No transport, approval issuance or fill settlement.
 mod book;
 mod funding;
 mod model;
 
+#[cfg(unix)]
+pub use crate::ledger::durable::reservations as durable;
 pub use book::Book;
 pub use model::*;
 
