@@ -1,7 +1,7 @@
 # riskrt Cryptocurrency Development Roadmap
 
 Last updated: 2026-12-26
-Development session: Part 2, Phase 10 paired exposure monitoring
+Development session: Part 2, Phase 10 paper hedge decisions
 Ecosystem integration design: Revision 0.5
 
 Cross-project priorities are governed by the canonical
@@ -90,7 +90,7 @@ Status definitions:
 | 8A | Stressed collateral adequacy | Implemented |
 | 8B | Cash and collateral reservation model | Independent paper checkpoints implemented |
 | 9 | Durable multi-leg approval issuance | Paper issuance, consumption and verified claims implemented |
-| 10 | Partial-fill hedge completion and recovery | Paper fills and opt-in exposure monitoring implemented, completion pending |
+| 10 | Partial-fill hedge completion and recovery | Paper hedge decisions implemented, terminal reconciliation pending |
 | 11 | Realized funding and settlement accounting | Planned |
 | 12 | Options and volatility risk | Planned |
 | 13 | Portfolio scenario revaluation | Planned |
@@ -777,6 +777,11 @@ positions, open and uncertain commitments, and independent fresh marks
 across the intended venues. Reconcile those inputs before enabling a
 combined decision. Keep one reservation owner and reject incomplete state.
 
+Batch 3 adds [independent paper hedge decisions](package-consumption.md#paper-hedge-decisions)
+on d969116 with Pauli 224e393. The synthetic BTC-USD BUY IOC fixture stays
+separate. Completion only spends a risk decision. The original paired hold
+remains intact. Transport and settlement require separate evidence.
+
 Objectives:
 
 - Cumulative fills per leg.
@@ -1111,9 +1116,9 @@ Coordinate toolchain changes across repositories.
 
 1. Retain the accepted Gate 3 pins and local evidence.
 2. Retain independent checkpoints and rehearse recovery for paper packages.
-3. Require a fresh portfolio review of any proposed hedge completion.
-   Include existing holds and working orders. Reconcile terminal evidence
-   separately before considering release.
+3. Reconcile terminal paper evidence, including cancellation races and
+   outstanding hedge uses. Require proof before any release. Keep unresolved
+   exposure and consumed attempts blocked across recovery.
 4. Evaluate exit rules in Dirac paper research before considering live use.
    Include executable spread, fees, funding, time limits and hedge failure.
    Keep independent risk limits and execution claims separate from signals.

@@ -4,6 +4,10 @@ mod activity;
 mod consume;
 mod fill_wire;
 mod fills;
+mod hedge;
+mod hedge_risk;
+mod hedge_wire;
+pub use hedge::{HedgeApproval, HedgeRecord, HedgeRequest, HedgeUse};
 mod legs;
 pub use fills::{LegExposure, MAX_FILLS_PER_LEG, PairExposure, PairFill};
 mod state;
@@ -124,6 +128,13 @@ impl Config {
         self.validate_watch()?;
         if let Some(l) = self.checkpoint.limits {
             watch_wire::pin(&mut header, l)
+        }
+        if let Some(bps) = self.checkpoint.hedge_bps {
+            if self.checkpoint.limits.is_none() || bps > self.opening.collar_bps {
+                return Err(Error::Binding);
+            }
+            header.extend(b"R10H");
+            header.extend(bps.to_le_bytes());
         }
         Ok((State::new(book, self), header))
     }

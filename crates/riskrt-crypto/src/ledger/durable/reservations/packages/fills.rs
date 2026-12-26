@@ -54,7 +54,13 @@ impl Fills {
         !self.seen.is_empty()
     }
 
-    fn exposure(&self, a: &Approval, sequence: u64) -> Result<PairExposure> {
+    pub(super) fn latest_ns(&self) -> Option<u64> {
+        self.events
+            .iter()
+            .filter_map(|v| v.last().map(|e| e.timestamp_ns))
+            .max()
+    }
+    pub(super) fn exposure(&self, a: &Approval, sequence: u64) -> Result<PairExposure> {
         let [mut spot, mut linear] = self.totals;
         let c = &a.request().package.change;
         spot.remaining = c

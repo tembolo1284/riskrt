@@ -160,6 +160,41 @@ impl Book<'_> {
         Ok(locks)
     }
 
+    fn hedge_inputs(&self) -> Result<([Evidence; 2], u64)> {
+        let locks = self.check()?;
+        let ns: u64 = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Error::Clock)?
+            .as_nanos()
+            .try_into()
+            .map_err(|_| Error::Clock)?;
+        for role in [Role::Spot, Role::Linear] {
+            if self.issuer.recorded_fills(role, ns / 1_000_000_000)? != locks[index(role)].fills {
+                return Err(Error::Evidence);
+            }
+        }
+        Ok((locks, ns))
+    }
+    /// Independent paper decision. Both complete source histories stay locked.
+    pub fn approve_hedge(&mut self, a: &Approval, q: &HedgeRequest) -> Result<HedgeApproval> {
+        let (_locks, ns) = self.hedge_inputs()?;
+        Ok(self.issuer.approve_hedge(a, q, ns)?)
+    }
+    /// Spend a risk decision only. Never prepares a transport plan.
+    pub fn consume_hedge(
+        &mut self,
+        h: &HedgeApproval,
+        q: &HedgeRequest,
+        attempt: &str,
+    ) -> Result<HedgeUse> {
+        let (_locks, ns) = self.hedge_inputs()?;
+        Ok(self.issuer.consume_hedge(h, q, attempt, ns)?)
+    }
+    /// Historical diagnostics. Callers cannot infer an execution outcome.
+    pub fn hedge_record(&self) -> Result<Option<HedgeRecord>> {
+        Ok(self.issuer.hedge_record(now()? / 1000)?)
+    }
+
     /// Poll pinned post-fill limits under both Pauli journal locks.
     pub fn monitor(&mut self, a: &Approval, mark: Option<SpotMark>) -> Result<ExposureReview> {
         let locks = self.check()?;

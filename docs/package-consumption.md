@@ -179,3 +179,39 @@ evidence only. Poll again after recovery. No hedge, release or posting
 is authorized.
 
     cargo test --offline --locked --manifest-path integrations/planck/Cargo.toml --example dirac_risk_lab
+
+## Paper hedge decisions
+
+For a new paper history call Config::with_exposure_limits then
+with_hedge_slippage(bps). R10H pins the symmetric tolerance, bounded by
+the opening collar. Recover with the identical config and external sequence
+floor. Older histories cannot opt in retrospectively.
+
+After acceptance and a fill, call Book::monitor. With no outstanding alert,
+submit a HedgeRequest to Book::approve_hedge against the latest review.
+Pass the same approval and independently verified current terms to
+Book::consume_hedge exactly once. Both calls lock and compare both original
+Pauli histories. Any new fills require monitoring first. Every new poll
+invalidates an unused approval. Changed marks require fresh review.
+The caller owns independent price provenance and clock verification.
+
+Only a never-consumed opposite leg qualifies. Use native signed lots or
+contracts within the parent quantity and limit. Never round to a larger
+hedge. Marks must cover the latest fill. The exclusive deadline must fit
+the original approval, both price lifetimes and continuous exposure timer.
+No adverse derivative entry slippage is funded.
+
+Reprice the pinned opening plus observed fills and repeat with the entire
+working source filled. Each case checks package and portfolio direction,
+gross, delta, stress, margin, carry, cash, inventory and held collateral.
+A hedge may reduce exposure without reaching zero. No crossing is allowed.
+The account owner must exclude unrelated changes during this short window.
+These checks cover modeled endpoints and cannot establish live balances.
+
+R10D binds the approval or spend to the existing journals. A spend is
+permanently unresolved in this batch. Inspect hedge_record after a restart
+and keep monitoring. Never retry, infer a fill or release a hold from a
+spend. There is no wire plan, Coinbase authorization or accounting posting.
+
+    cargo test --locked --offline -p riskrt-crypto --test fill_process hedge_
+    cargo test --locked --offline --manifest-path integrations/planck/Cargo.toml --test package_fills hedge_

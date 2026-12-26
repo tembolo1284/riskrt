@@ -12,6 +12,7 @@ pub(super) struct State {
     pub(super) config: Config,
     pub(super) fills: super::fills::Fills,
     pub(super) watch: super::watch::Watch,
+    pub(super) hedge: Option<super::HedgeRecord>,
     issued: Vec<Approval>,
 }
 impl State {
@@ -22,6 +23,7 @@ impl State {
             config: c.clone(),
             fills: Default::default(),
             watch: Default::default(),
+            hedge: None,
             issued: Vec::new(),
         }
     }
@@ -183,6 +185,9 @@ impl State {
             .any(|row| matches!(&row.event.action,Action::ReleaseUnsent(p) if p==id))
     }
     pub fn replay(&mut self, c: &[u8], receipt: &[u8]) -> Result<()> {
+        if c.starts_with(super::hedge_wire::TAG) {
+            return self.replay_hedge(c, receipt);
+        }
         if c.starts_with(super::watch_wire::TAG) {
             return self.replay_sample(c, receipt);
         }

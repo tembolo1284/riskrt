@@ -327,3 +327,77 @@ fn locked_pair_monitor_keeps_holds_and_checks_report_prefix() {
     assert!(b.monitor(&a, mark).is_err());
     assert_eq!(l.risk.bytes(), saved);
 }
+
+#[test]
+fn hedge_requires_unused_target_and_complete_locked_reports() {
+    use riskrt_crypto::{
+        Asset::Btc,
+        collateral::durable::packages::{ExposureLimits, HedgeRequest, SpotMark},
+    };
+    for both in [false, true] {
+        let mut l = Lab::new();
+        l.cfg = l
+            .cfg
+            .clone()
+            .with_exposure_limits(ExposureLimits {
+                asset: Btc,
+                max_base_atoms: 10_000_000_000_000_000,
+                max_usd_cents: 90_000,
+                max_mark_age_ns: 30_000_000_000,
+                max_duration_ns: 30_000_000_000,
+            })
+            .unwrap()
+            .with_hedge_slippage(10)
+            .unwrap();
+        let d = l.desk();
+        let (mut b, a) = ready(&l, &d, both);
+        let f = first();
+        append(&l, Spot, f);
+        let mark = SpotMark {
+            asset: Btc,
+            ticks: 9_000_000,
+            at_ns: f.timestamp,
+        };
+        let x = b.monitor(&a, Some(mark)).unwrap();
+        let mut q = HedgeRequest {
+            role: Linear,
+            signed_quantity: -1,
+            limit_ticks: 9_100_000,
+            linear_ticks: 9_100_000,
+            linear_id: l.r.package.change.instrument_id.clone(),
+            linear_at_ns: f.timestamp,
+            spot: mark,
+            review_sequence: x.sequence,
+            expires_ns: f.timestamp + 5_000_000_000,
+        };
+        assert!(b.approve_hedge(&a, &q).is_err());
+        let next = Executed {
+            match_id: 99,
+            qty: 600_000,
+            leaves: 0,
+            ..first()
+        };
+        append(&l, Spot, next);
+        let saved = l.risk.bytes();
+        assert!(b.approve_hedge(&a, &q).is_err());
+        assert_eq!(l.risk.bytes(), saved);
+        q.spot.at_ns = next.timestamp;
+        q.linear_at_ns = next.timestamp;
+        q.review_sequence = b.monitor(&a, Some(q.spot)).unwrap().sequence;
+        if both {
+            assert!(b.approve_hedge(&a, &q).is_err());
+            continue;
+        }
+        let h = b.approve_hedge(&a, &q).unwrap();
+        drop(b);
+        let mut b = d.recover(l.primary(), h.sequence).unwrap();
+        let used = b.consume_hedge(&h, &q, "risk-only").unwrap();
+        drop(b);
+        let mut b = d.recover(l.primary(), used.sequence).unwrap();
+        assert_eq!(b.hedge_record().unwrap().unwrap().used, Some(used));
+        assert!(b.consume_hedge(&h, &q, "again").is_err());
+        assert!(b.consume(&a, Linear, 1000).is_err());
+        assert!(b.progress().unwrap().linear.is_none());
+        assert_eq!(b.snapshot().unwrap().balances, a.reservation().after);
+    }
+}

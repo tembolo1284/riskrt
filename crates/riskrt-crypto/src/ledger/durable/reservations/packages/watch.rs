@@ -77,14 +77,14 @@ impl Config {
 #[derive(Default)]
 pub(super) struct Watch {
     since: Option<u64>,
-    last_ns: u64,
+    pub(super) last_ns: u64,
     longest: u64,
     peak: i128,
     net: i128,
     alerts: Alerts,
     valid_mark: Option<SpotMark>,
-    last: Option<ExposureReview>,
-    dirty: bool,
+    pub(super) last: Option<ExposureReview>,
+    pub(super) dirty: bool,
 }
 impl Watch {
     fn elapsed(&mut self, ns: u64) {
@@ -215,7 +215,8 @@ impl State {
         w.alerts.usd |= peak_cents.is_some_and(|v| v > l.max_usd_cents);
         w.alerts.duration |= w.longest >= l.max_duration_ns;
         w.alerts.market |= current_cents.is_none() || peak_cents.is_none();
-        w.alerts.uncertain |= gap || p.pending().is_some();
+        w.alerts.uncertain |=
+            gap || p.pending().is_some() || self.hedge.as_ref().is_some_and(|h| h.used.is_some());
         p.sequence = p.sequence.checked_add(1).ok_or(Risk::Overflow)?;
         p.at = ns / SECOND;
         let x = ExposureReview {
