@@ -5,6 +5,8 @@
 
 mod aggregate;
 mod arithmetic;
+#[cfg(unix)]
+pub(crate) use arithmetic::total_base;
 mod margin;
 mod model;
 mod package;

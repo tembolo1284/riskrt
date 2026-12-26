@@ -101,6 +101,12 @@ impl Desk {
     pub fn inspect(&self, path: &Path, floor: u64) -> Result<Snapshot> {
         Ok(self.config.inspect(path, floor, now()? / 1000)?)
     }
+    /// Last durable risk view, even when source journals are unavailable.
+    pub fn inspect_exposure(&self, path: &Path, floor: u64, a: &Approval) -> Result<PairExposure> {
+        Ok(self
+            .config
+            .inspect_exposure(path, floor, a, now()? / 1000)?)
+    }
     pub fn freeze(&self, path: &Path, floor: u64, a: &Approval) -> Result<Record> {
         Ok(self.config.recover(path, floor)?.freeze(a, now()? / 1000)?)
     }
@@ -141,7 +147,25 @@ impl Book<'_> {
         {
             return Err(Error::Order);
         }
-        self.desk.audit(&self.progress()?)
+        let locks = self.desk.audit(&self.progress()?)?;
+        let at = now()? / 1000;
+        for role in [Role::Spot, Role::Linear] {
+            if !locks[index(role)]
+                .fills
+                .starts_with(self.issuer.recorded_fills(role, at)?)
+            {
+                return Err(Error::Evidence);
+            }
+        }
+        Ok(locks)
+    }
+
+    /// Compare both locked histories and record new paper evidence only.
+    pub fn sync_fills(&mut self, a: &Approval) -> Result<PairExposure> {
+        let locks = self.check()?;
+        Ok(self
+            .issuer
+            .reconcile_fills(a, &locks[0].fills, &locks[1].fills, now()? / 1000)?)
     }
 
     pub fn issue(&mut self) -> Result<Decision> {
@@ -159,6 +183,9 @@ impl Book<'_> {
     /// lost, inspect and reconcile. There is deliberately no way to reprint it.
     pub fn consume(&mut self, a: &Approval, role: Role, lifetime_ms: u64) -> Result<PaperPlan> {
         let locks = self.check()?;
+        if locks.iter().any(|e| !e.fills.is_empty()) {
+            return Err(Error::Evidence);
+        }
         let e = &locks[index(role)];
         let plan = PaperPlan::prepare(&e.orders, &e.reports, 1, lifetime_ms)?;
         let end = deadline(a)?;

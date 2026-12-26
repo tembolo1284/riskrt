@@ -1,9 +1,10 @@
 use super::{Desk, Error, Result, binding, now};
+use super::{MAX_FILLS_PER_LEG, PairFill};
 use pauli_planck::{
     CancelClaims, ClientIds, OrderRegistry, PaperClaims, PaperWriteOutcome, ReconciledBook,
     ReportJournal,
 };
-use planck_wire::VenueMessage;
+use planck_wire::{Liquidity, VenueMessage};
 use riskrt_crypto::collateral::durable::packages::{LegRecord, Role};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -18,6 +19,7 @@ pub(super) struct Evidence {
     _cancels: CancelClaims,
     pub reference: Option<String>,
     pub order_id: Option<u64>,
+    pub fills: Vec<PairFill>,
 }
 
 fn stamp(path: &Path) -> Result<(u64, u64, i64, i64)> {
@@ -64,12 +66,46 @@ impl Evidence {
         )?;
         let book = ReconciledBook::rebuild(&orders, &reports)?;
         let ack = book.get(1).ok_or(Error::Order)?.accepted();
-        if reports
-            .reports()
-            .iter()
-            .any(|x| !matches!(x.message, VenueMessage::OrderAccepted(a) if Some(a) == ack))
-        {
-            return Err(Error::Evidence);
+        // Native replay verified order, side, limit, quantity and exact repeats.
+        // Preserve journal order even when match IDs decrease.
+        let wall = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Error::Clock)?
+            .as_nanos();
+        let mut fills = Vec::new();
+        let mut seen = std::collections::BTreeMap::new();
+        let mut last = None;
+        for x in reports.reports() {
+            match x.message {
+                VenueMessage::OrderAccepted(a) if Some(a) == ack => {
+                    last.get_or_insert(a.timestamp);
+                }
+                VenueMessage::Executed(f) => {
+                    if let Some(old) = seen.insert(f.match_id, f) {
+                        if old != f {
+                            return Err(Error::Evidence);
+                        }
+                        continue;
+                    }
+                    if f.timestamp < last.ok_or(Error::Evidence)?
+                        || u128::from(f.timestamp) > wall
+                        || fills.len() >= MAX_FILLS_PER_LEG
+                    {
+                        return Err(Error::Evidence);
+                    }
+                    last = Some(f.timestamp);
+                    fills.push(PairFill {
+                        order_id: f.order_id,
+                        match_id: f.match_id,
+                        qty: f.qty.into(),
+                        ticks: f.price.try_into().map_err(|_| Error::Evidence)?,
+                        leaves: f.leaves.into(),
+                        timestamp_ns: f.timestamp,
+                        taker: matches!(f.liquidity, Liquidity::Taker),
+                    });
+                }
+                _ => return Err(Error::Evidence),
+            }
         }
         let reference = if claims.is_empty() {
             if ack.is_some() {
@@ -126,6 +162,7 @@ impl Evidence {
         }
         Ok(Self {
             _ids: ids,
+            fills,
             orders,
             reports,
             _claims: claims,

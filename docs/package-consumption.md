@@ -27,7 +27,7 @@ Use riskrt_crypto::collateral::durable::packages on Unix. Follow
    entire hold and blocks subsequent evidence and consumption in this API.
 6. A package that has never been consumed may still use the independently
    verified unsent release path. After any consumption all resources remain
-   held even after both acceptances. Reconciliation belongs to a later batch.
+   held even after both acceptances. Terminal reconciliation remains pending.
 
 ## Recovery and compatibility
 
@@ -60,8 +60,8 @@ evidence and protection of the independent copy remain essential.
 
 The Linux failure suite uses SIGKILL and prlimit. Existing Faraday Gates 2
 and 3 cover the managed spot regression. They do not exercise two-leg
-execution. Batch 3 adds the adapter below. Phase 10 will cover
-partial fills and separately reviewed hedge completion. No live execution,
+execution. Batch 3 adds the adapter below. Phase 10 starts with fills.
+Hedge completion requires separate review. No live execution,
 wallet posting, collateral release after use or automatic hedge is enabled.
 
 ## Verified paper claims
@@ -101,7 +101,7 @@ as authorization to resend. The economic client IDs omit the login epoch.
    or conflicting evidence stop, preserve the original files, inspect risk
    separately with Desk::inspect and use Desk::freeze for uncertainty.
    Freeze is irreversible here. Keep the full hold after any consumption.
-   Fills and cancellations block further use pending Phase 10.
+   Any fill blocks new consumption. Cancellations still require review.
 
 The R9P1 header extension pins the route in all three streams. Ordinary
 Batch 2 books retain their bytes. Never use low-level issuers as a
@@ -109,3 +109,38 @@ substitute for the adapter. No wallet posting, automatic hedge or new
 venue gate is included.
 
     cargo test --offline --locked --manifest-path integrations/planck/Cargo.toml --test package_claims --test package_claim_process
+
+## Paired fill recovery
+
+After Book::record for each filled leg, call Book::sync_fills with the
+original approval. When an acceptance and fills arrive together, record
+the verified acceptance first. Recovery checks evidence without writing.
+Reconcile again after recovery. Never resend an order to recover evidence.
+
+The adapter compares both locked histories with their recorded prefixes.
+The pinned route, approval, role, client, order and match identify a fill.
+An identical repeat is inert. Changed terms, missing history, an unknown
+outcome or a cancellation require review. A fill observed before the
+second leg was consumed blocks that plan immediately. Keep the entire
+hold even if both orders fill or the approval expires.
+
+Each distinct execution adds one R10F event to the three existing streams.
+Use a Phase 10 reader from then on. Retain Progress.sequence externally.
+Both suffixes are checked before the first write. Within a sync, order new
+events by venue nanoseconds with spot first on ties and preserve client
+order. Later arrivals do not rewrite earlier receipts. This is an observation
+history, not a proof of inter-client timing. Each leg permits 4096 unique
+fills. Stop for review on capacity, clock regression or ambiguous storage.
+Discard the writer after an I/O error. Never trim a torn stream. Inspect
+the last durable view with Desk::inspect_exposure if the risk streams agree.
+This view alone cannot establish source completeness.
+
+Amounts are scale 18. Quote means unsigned gross USD notional before fees.
+Remaining is the unfilled target in native lots or contracts. Unmatched
+exposure is the signed base sum for this package only. For example, buying
+0.004 BTC then selling a 0.01 BTC contract leaves -0.006 BTC. Buying the
+remaining 0.006 BTC makes the package flat. No settlement, new approval,
+automatic hedging or release follows. Coinbase replay stays separate.
+
+    cargo test --offline --locked -p riskrt-crypto --test fill_process
+    cargo test --offline --locked --manifest-path integrations/planck/Cargo.toml --test package_fills

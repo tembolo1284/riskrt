@@ -9,7 +9,8 @@ use crate::math::inside_collar;
 pub(super) struct State {
     book: Book,
     pub(super) progress: Progress,
-    config: Config,
+    pub(super) config: Config,
+    pub(super) fills: super::fills::Fills,
     issued: Vec<Approval>,
 }
 impl State {
@@ -18,6 +19,7 @@ impl State {
             progress: Progress::new(book.view().at),
             book,
             config: c.clone(),
+            fills: Default::default(),
             issued: Vec::new(),
         }
     }
@@ -171,6 +173,9 @@ impl State {
             .any(|row| matches!(&row.event.action,Action::ReleaseUnsent(p) if p==id))
     }
     pub fn replay(&mut self, c: &[u8], receipt: &[u8]) -> Result<()> {
+        if c.starts_with(super::fill_wire::TAG) {
+            return self.replay_fill(c, receipt);
+        }
         if c.starts_with(activity::TAG) {
             return self.replay_leg(c, receipt);
         }

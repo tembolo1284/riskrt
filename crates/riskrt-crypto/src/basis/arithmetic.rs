@@ -8,7 +8,7 @@ pub(super) fn normalize(atoms: i128, scale: u32) -> BasisResult<i128> {
     atoms.checked_mul(10_i128.pow(shift)).ok_or(Error::Overflow)
 }
 
-pub(super) fn total_base(lots: u64, units: Units) -> BasisResult<i128> {
+pub(crate) fn total_base(lots: u64, units: Units) -> BasisResult<i128> {
     let atoms = i128::from(lots)
         .checked_mul(i128::from(units.quantity_atoms))
         .ok_or(Error::Overflow)?;

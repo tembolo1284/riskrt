@@ -152,7 +152,7 @@ impl State {
             if at >= a.expires_at() {
                 return Err(Risk::Time.into());
             }
-            if p.pending().is_some() {
+            if self.fills.started() || p.pending().is_some() {
                 return Err(Risk::Active.into());
             }
             let consumption = Consumption {

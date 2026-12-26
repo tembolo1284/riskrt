@@ -2,7 +2,10 @@
 //! Use one reconciled opening per history and a trusted clock in Unix seconds.
 mod activity;
 mod consume;
+mod fill_wire;
+mod fills;
 mod legs;
+pub use fills::{LegExposure, MAX_FILLS_PER_LEG, PairExposure, PairFill};
 mod state;
 pub use legs::{Acceptance, Consumption, Instruction, LegRecord, Product, Progress, Role};
 mod wire;

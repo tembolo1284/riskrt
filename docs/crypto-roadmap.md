@@ -1,7 +1,7 @@
 # riskrt Cryptocurrency Development Roadmap
 
 Last updated: 2026-12-25
-Development session: Part 2, Phase 9 paper claims
+Development session: Part 2, Phase 10 paper fills
 Ecosystem integration design: Revision 0.5
 
 Cross-project priorities are governed by the canonical
@@ -89,8 +89,8 @@ Status definitions:
 | 7 | Funding and financing forecasts | Implemented |
 | 8A | Stressed collateral adequacy | Implemented |
 | 8B | Cash and collateral reservation model | Independent paper checkpoints implemented |
-| 9 | Durable multi-leg approval issuance | Paper issuance and consumption implemented, claim integration pending |
-| 10 | Partial-fill hedge completion and recovery | Planned |
+| 9 | Durable multi-leg approval issuance | Paper issuance, consumption and verified claims implemented |
+| 10 | Partial-fill hedge completion and recovery | Cumulative paper fills implemented, completion pending |
 | 11 | Realized funding and settlement accounting | Planned |
 | 12 | Options and volatility risk | Planned |
 | 13 | Portfolio scenario revaluation | Planned |
@@ -762,7 +762,11 @@ Completion criteria:
 
 ### Phase 10: Partial-fill hedge completion and recovery
 
-Priority: Critical after Phases 8B and 9.
+Batch 1 builds on d07f3fe6b7969a49e653984cff8488939203c543.
+[Paired fill recovery](package-consumption.md#paired-fill-recovery) tracks
+signed base exposure and gross USD notional per leg. Tests use synthetic
+Planck reports and locked Pauli journals. Managed Gates 2 and 3 remain
+spot regressions. All used reservations stay held.
 
 Objectives:
 
@@ -1098,7 +1102,8 @@ Coordinate toolchain changes across repositories.
 
 1. Retain the accepted Gate 3 pins and local evidence.
 2. Retain independent checkpoints and rehearse recovery for paper packages.
-3. Begin Phase 10 with durable cumulative fills and unmatched exposure.
+3. Add maximum unmatched exposure and duration controls, then separately
+   review hedge completion and terminal reconciliation.
 4. Evaluate exit rules in Dirac paper research before considering live use.
    Include executable spread, fees, funding, time limits and hedge failure.
    Keep independent risk limits and execution claims separate from signals.
