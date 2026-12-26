@@ -210,3 +210,281 @@ fn independently_valid_foreign_checkpoint_is_refused() {
     assert!(c.recover(&l.primary.0, 4).is_err());
     assert_eq!(l.bytes()[..2], copies[0][..2]);
 }
+
+use riskrt_crypto::Asset::{Btc, Eth};
+const SEC: u64 = 1_000_000_000;
+const UNIT: u128 = 1_000_000_000_000_000;
+fn limits() -> ExposureLimits {
+    ExposureLimits {
+        asset: Btc,
+        max_base_atoms: 4 * UNIT,
+        max_usd_cents: 36_000,
+        max_duration_ns: 2 * SEC,
+        max_mark_age_ns: SEC,
+    }
+}
+fn mark(at_ns: u64) -> SpotMark {
+    SpotMark {
+        asset: Btc,
+        ticks: 9_000_000,
+        at_ns,
+    }
+}
+fn short(f: PairFill) -> PairFill {
+    PairFill {
+        order_id: 8,
+        qty: 1,
+        ticks: 9_100_000,
+        leaves: 0,
+        timestamp_ns: f.timestamp_ns + SEC,
+        ..f
+    }
+}
+fn rest(f: PairFill) -> PairFill {
+    PairFill {
+        match_id: 2,
+        qty: 600_000,
+        leaves: 0,
+        timestamp_ns: f.timestamp_ns + 3 * SEC,
+        ..f
+    }
+}
+
+#[test]
+fn pinned_limits_repricing_sign_change_timeout_and_flat_recovery() {
+    let _guard = SERIAL.lock().unwrap();
+    let l = Lab::new();
+    let p = &l.primary.0;
+    let (raw, r, t, proof) = seed::fixture(l.cp.clone());
+    for bad in [
+        ExposureLimits {
+            max_duration_ns: 0,
+            ..limits()
+        },
+        ExposureLimits {
+            max_mark_age_ns: 6 * SEC,
+            ..limits()
+        },
+    ] {
+        assert!(raw.clone().with_exposure_limits(bad).is_err());
+    }
+    let c = raw.clone().with_exposure_limits(limits()).unwrap();
+    let (mut w, a) = setup(&c, &r, t, p, true);
+    let f = spot(t);
+    let ns = f.timestamp_ns;
+    let g = short(f);
+    let m = Some(mark(ns));
+    assert!(w.reconcile_fills(&a, &[f], &[], t).is_err());
+    assert!(w.monitor(&a, &[], &[], m, ns).is_err());
+    let x = w.monitor(&a, &[f], &[], m, ns).unwrap();
+    assert!(!x.escalated());
+    assert_eq!(
+        (x.sequence, x.peak_base_atoms, x.current_cents),
+        (7, 4 * UNIT, Some(36_000))
+    );
+    let saved = l.bytes();
+    assert_eq!(w.monitor(&a, &[f], &[], m, ns).unwrap(), x);
+    assert!(w.monitor(&a, &[f], &[], None, ns).is_err());
+    assert!(w.monitor(&a, &[f], &[g], m, ns + 1).is_err());
+    assert_eq!(saved, l.bytes());
+    let y = w
+        .monitor(
+            &a,
+            &[f],
+            &[],
+            Some(SpotMark {
+                ticks: 9_000_001,
+                ..mark(ns + 1)
+            }),
+            ns + 1,
+        )
+        .unwrap();
+    assert_eq!(y.current_cents, Some(36_001));
+    assert!(y.alerts.usd && !y.alerts.size);
+    assert!(w.monitor(&a, &[f], &[], m, ns).is_err());
+    let z = w
+        .monitor(&a, &[f], &[g], Some(mark(ns + SEC)), ns + SEC)
+        .unwrap();
+    assert_eq!(
+        (z.net_base_atoms, z.since_ns),
+        (-6_000_000_000_000_000, Some(ns))
+    );
+    assert!(z.alerts.size && !z.alerts.duration);
+    drop(w);
+    assert!(raw.clone().recover(p, 0).is_err());
+    assert!(
+        raw.with_exposure_limits(ExposureLimits {
+            max_usd_cents: 36_001,
+            ..limits()
+        })
+        .unwrap()
+        .recover(p, 0)
+        .is_err()
+    );
+    let mut w = c.recover(p, 9).unwrap();
+    assert_eq!(w.last_review(t + 1).unwrap(), Some(z));
+    let at = ns + 2 * SEC;
+    let timeout = w.monitor(&a, &[f], &[g], Some(mark(at)), at).unwrap();
+    assert!(timeout.alerts.duration);
+    let end = ns + 3 * SEC;
+    let flat = w
+        .monitor(&a, &[f, rest(f)], &[g], Some(mark(end)), end)
+        .unwrap();
+    assert_eq!(
+        (flat.current_cents, flat.since_ns, flat.longest_ns),
+        (Some(0), None, 3 * SEC)
+    );
+    assert_eq!(
+        flat.alerts,
+        Alerts {
+            size: true,
+            usd: true,
+            duration: true,
+            ..Alerts::default()
+        }
+    );
+    assert!(w.release_unsent(&a, &proof, t + 3).is_err());
+    assert_eq!(w.snapshot(t + 3).unwrap().balances, a.reservation().after);
+    drop(w);
+    assert_eq!(
+        c.recover(p, 11).unwrap().last_review(t + 3).unwrap(),
+        Some(flat)
+    );
+}
+
+#[test]
+fn flash_exposure_within_one_poll_is_not_erased() {
+    let _guard = SERIAL.lock().unwrap();
+    let l = Lab::new();
+    let (c, r, t, _) = seed::fixture(l.cp.clone());
+    let c = c.with_exposure_limits(limits()).unwrap();
+    let (mut w, a) = setup(&c, &r, t, &l.primary.0, true);
+    let f = spot(t);
+    let n = rest(f).timestamp_ns;
+    let x = w
+        .monitor(&a, &[f, rest(f)], &[short(f)], Some(mark(n)), n)
+        .unwrap();
+    assert_eq!(
+        (x.net_base_atoms, x.peak_base_atoms, x.peak_cents),
+        (0, 6 * UNIT, Some(54_000))
+    );
+    assert!(x.alerts.duration && x.alerts.size && x.alerts.usd);
+    let y = w
+        .monitor(&a, &[f, rest(f)], &[short(f)], Some(mark(n)), n + 1)
+        .unwrap();
+    assert_eq!(
+        (y.peak_base_atoms, y.longest_ns, y.alerts),
+        (0, 0, x.alerts)
+    );
+}
+
+#[test]
+fn bad_marks_and_late_reports_escalate_without_losing_evidence() {
+    let _guard = SERIAL.lock().unwrap();
+    for k in 0..6 {
+        let l = Lab::new();
+        let (c, r, t, _) = seed::fixture(l.cp.clone());
+        let c = c.with_exposure_limits(limits()).unwrap();
+        let (mut w, a) = setup(&c, &r, t, &l.primary.0, true);
+        let f = spot(t);
+        let n = f.timestamp_ns + SEC;
+        let m = mark(n);
+        let bad = [
+            None,
+            Some(mark(n - SEC)),
+            Some(mark(n + 2)),
+            Some(SpotMark { asset: Eth, ..m }),
+            Some(SpotMark { ticks: 0, ..m }),
+            Some(SpotMark { ticks: 1, ..m }),
+        ][k];
+        let x = w.monitor(&a, &[f], &[], Some(m), n).unwrap();
+        assert!(!x.escalated());
+        let y = w.monitor(&a, &[f], &[], bad, n + 1).unwrap();
+        assert!(y.alerts.market && y.current_cents.is_none() && y.peak_cents.is_none());
+        let z = w
+            .monitor(&a, &[f], &[short(f)], Some(mark(n + 2)), n + 2)
+            .unwrap();
+        assert!(z.alerts.uncertain && z.alerts.market);
+        assert_eq!(z.current_cents, Some(54_000));
+        drop(w);
+        assert_eq!(
+            c.recover(&l.primary.0, 9)
+                .unwrap()
+                .last_review(t + 1)
+                .unwrap(),
+            Some(z)
+        );
+    }
+}
+
+#[test]
+fn recovery_between_fill_and_sample_requires_new_observation() {
+    let _guard = SERIAL.lock().unwrap();
+    let l = Lab::new();
+    let p = &l.primary.0;
+    let (c, r, t, _) = seed::fixture(l.cp.clone());
+    let c = c.with_exposure_limits(limits()).unwrap();
+    let (mut w, a) = setup(&c, &r, t, p, true);
+    let f = spot(t);
+    let ns = f.timestamp_ns;
+    let m = Some(mark(ns));
+    w.monitor(&a, &[f], &[], m, ns).unwrap();
+    let one = l.bytes();
+    w.monitor(&a, &[f], &[], m, ns + 1).unwrap();
+    drop(w);
+    let two = l.bytes();
+    // Each same-shape sample occupies one fixed-width frame per stream.
+    for (i, path) in [
+        p.join("commands.bin"),
+        p.join("receipts.bin"),
+        l.archive.0.join("checkpoints.bin"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let frame = two[i].len() - one[i].len();
+        fs::write(path, &one[i][..one[i].len() - frame]).unwrap();
+    }
+    assert!(c.recover(p, 7).is_err());
+    let mut w = c.recover(p, 6).unwrap();
+    assert!(w.last_review(t).is_err());
+    let x = w.monitor(&a, &[f], &[], m, ns + 1).unwrap();
+    assert!(x.alerts.uncertain);
+    assert_eq!(x.sequence, 7);
+    drop(w);
+    assert_eq!(c.recover(p, 7).unwrap().last_review(t).unwrap(), Some(x));
+    let mut bad = l.bytes()[2].clone();
+    bad.pop();
+    fs::write(l.archive.0.join("checkpoints.bin"), bad).unwrap();
+    assert!(c.recover(p, 0).is_err());
+}
+
+#[test]
+fn unresolved_second_claim_cannot_be_cleared_by_a_below_limit_mark() {
+    let _guard = SERIAL.lock().unwrap();
+    let l = Lab::new();
+    let (c, r, t, proof) = seed::fixture(l.cp.clone());
+    let c = c.with_exposure_limits(limits()).unwrap();
+    let (mut w, a) = setup(&c, &r, t, &l.primary.0, false);
+    let leg = a.instruction(Role::Linear);
+    let used = w.consume(&a, &leg, "L", t).unwrap();
+    let f = spot(t);
+    let n = f.timestamp_ns;
+    let m = Some(mark(n));
+    let x = w.monitor(&a, &[f], &[], m, n).unwrap();
+    assert_eq!(
+        x.alerts,
+        Alerts {
+            uncertain: true,
+            ..Alerts::default()
+        }
+    );
+    drop(w);
+    let mut w = c.recover(&l.primary.0, x.sequence).unwrap();
+    assert!(w.consume(&a, &leg, "again", t).is_err());
+    assert!(w.release_unsent(&a, &proof, t).is_err());
+    w.record_paper_acceptance(&used, "AL", t).unwrap();
+    let y = w.monitor(&a, &[f], &[], m, n + 1).unwrap();
+    assert_eq!(x.alerts, y.alerts);
+    assert_eq!(w.snapshot(t).unwrap().balances, a.reservation().after);
+}

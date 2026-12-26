@@ -160,6 +160,25 @@ impl Book<'_> {
         Ok(locks)
     }
 
+    /// Poll pinned post-fill limits under both Pauli journal locks.
+    pub fn monitor(&mut self, a: &Approval, mark: Option<SpotMark>) -> Result<ExposureReview> {
+        let locks = self.check()?;
+        let ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Error::Clock)?
+            .as_nanos()
+            .try_into()
+            .map_err(|_| Error::Clock)?;
+        Ok(self
+            .issuer
+            .monitor(a, &locks[0].fills, &locks[1].fills, mark, ns)?)
+    }
+
+    /// Last durable observation only. Poll monitor again for a fresh reading.
+    pub fn last_review(&self) -> Result<Option<ExposureReview>> {
+        Ok(self.issuer.last_review(now()? / 1000)?)
+    }
+
     /// Compare both locked histories and record new paper evidence only.
     pub fn sync_fills(&mut self, a: &Approval) -> Result<PairExposure> {
         let locks = self.check()?;

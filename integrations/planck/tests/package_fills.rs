@@ -275,3 +275,55 @@ fn conflicting_duplicate_and_backdated_fill_are_refused() {
         assert_eq!(l.risk.bytes(), saved);
     }
 }
+
+#[test]
+fn locked_pair_monitor_keeps_holds_and_checks_report_prefix() {
+    use riskrt_crypto::{
+        Asset::Btc,
+        collateral::durable::packages::{ExposureLimits, SpotMark},
+    };
+    let mut l = Lab::new();
+    l.cfg = l
+        .cfg
+        .clone()
+        .with_exposure_limits(ExposureLimits {
+            asset: Btc,
+            max_base_atoms: 0,
+            max_usd_cents: 36_000,
+            max_duration_ns: 30_000_000_000,
+            max_mark_age_ns: 30_000_000_000,
+        })
+        .unwrap();
+    let d = l.desk();
+    let (mut b, a) = ready(&l, &d, true);
+    let f = first();
+    append(&l, Spot, f);
+    let mark = Some(SpotMark {
+        asset: Btc,
+        ticks: 9_000_000,
+        at_ns: f.timestamp,
+    });
+    assert!(b.sync_fills(&a).is_err());
+    let x = b.monitor(&a, mark).unwrap();
+    assert!(x.alerts.size && !x.alerts.usd);
+    assert_eq!((x.sequence, x.current_cents), (7, Some(36_000)));
+    drop(b);
+    let mut b = d.recover(l.primary(), 7).unwrap();
+    assert_eq!(b.last_review().unwrap(), Some(x));
+    append(&l, Spot, f);
+    let y = b.monitor(&a, None).unwrap();
+    assert_eq!((y.sequence, y.net_base_atoms), (8, x.net_base_atoms));
+    assert!(y.alerts.market && y.alerts.size);
+    assert_eq!(b.snapshot().unwrap().balances, a.reservation().after);
+    let saved = l.risk.bytes();
+    append(
+        &l,
+        Spot,
+        Executed {
+            price: f.price - 1,
+            ..f
+        },
+    );
+    assert!(b.monitor(&a, mark).is_err());
+    assert_eq!(l.risk.bytes(), saved);
+}

@@ -7,6 +7,12 @@ mod aggregate;
 mod arithmetic;
 #[cfg(unix)]
 pub(crate) use arithmetic::total_base;
+#[cfg(unix)]
+pub(crate) fn unmatched_cents(base: i128, ticks: u64, units: crate::Units) -> Option<u128> {
+    arithmetic::delta_cents(base, ticks, units)
+        .ok()
+        .map(i128::unsigned_abs)
+}
 mod margin;
 mod model;
 mod package;

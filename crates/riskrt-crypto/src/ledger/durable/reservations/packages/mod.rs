@@ -8,6 +8,8 @@ mod legs;
 pub use fills::{LegExposure, MAX_FILLS_PER_LEG, PairExposure, PairFill};
 mod state;
 pub use legs::{Acceptance, Consumption, Instruction, LegRecord, Product, Progress, Role};
+mod watch;
+mod watch_wire;
 mod wire;
 use super::{
     Checkpoint, Error, Files, Result,
@@ -18,6 +20,7 @@ use super::{
 use crate::collateral::{Action, Error as Risk, Opening, Package, Record, View};
 use state::State;
 use std::path::Path;
+pub use watch::{Alerts, ExposureLimits, ExposureReview, SpotMark};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -117,6 +120,10 @@ impl Config {
         if let Some(pin) = self.checkpoint.package_pin {
             header.extend_from_slice(b"R9P1");
             header.extend_from_slice(&pin);
+        }
+        self.validate_watch()?;
+        if let Some(l) = self.checkpoint.limits {
+            watch_wire::pin(&mut header, l)
         }
         Ok((State::new(book, self), header))
     }

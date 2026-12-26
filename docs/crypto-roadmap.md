@@ -1,7 +1,7 @@
 # riskrt Cryptocurrency Development Roadmap
 
-Last updated: 2026-12-25
-Development session: Part 2, Phase 10 paper fills
+Last updated: 2026-12-26
+Development session: Part 2, Phase 10 paired exposure monitoring
 Ecosystem integration design: Revision 0.5
 
 Cross-project priorities are governed by the canonical
@@ -90,7 +90,7 @@ Status definitions:
 | 8A | Stressed collateral adequacy | Implemented |
 | 8B | Cash and collateral reservation model | Independent paper checkpoints implemented |
 | 9 | Durable multi-leg approval issuance | Paper issuance, consumption and verified claims implemented |
-| 10 | Partial-fill hedge completion and recovery | Cumulative paper fills implemented, completion pending |
+| 10 | Partial-fill hedge completion and recovery | Paper fills and opt-in exposure monitoring implemented, completion pending |
 | 11 | Realized funding and settlement accounting | Planned |
 | 12 | Options and volatility risk | Planned |
 | 13 | Portfolio scenario revaluation | Planned |
@@ -768,6 +768,15 @@ signed base exposure and gross USD notional per leg. Tests use synthetic
 Planck reports and locked Pauli journals. Managed Gates 2 and 3 remain
 spot regressions. All used reservations stay held.
 
+Batch 2 adds [paper exposure monitoring](package-consumption.md#paper-exposure-monitoring).
+A separate native Dirac DAY regression checks a BTC buy with ETH and SOL
+inventory. The configured spot book can veto a trade on portfolio gross
+or a stale mark in another asset. The demo uses synthetic holdings.
+A full portfolio decision still needs verified account mapping, balances,
+positions, open and uncertain commitments, and independent fresh marks
+across the intended venues. Reconcile those inputs before enabling a
+combined decision. Keep one reservation owner and reject incomplete state.
+
 Objectives:
 
 - Cumulative fills per leg.
@@ -1102,8 +1111,9 @@ Coordinate toolchain changes across repositories.
 
 1. Retain the accepted Gate 3 pins and local evidence.
 2. Retain independent checkpoints and rehearse recovery for paper packages.
-3. Add maximum unmatched exposure and duration controls, then separately
-   review hedge completion and terminal reconciliation.
+3. Require a fresh portfolio review of any proposed hedge completion.
+   Include existing holds and working orders. Reconcile terminal evidence
+   separately before considering release.
 4. Evaluate exit rules in Dirac paper research before considering live use.
    Include executable spread, fees, funding, time limits and hedge failure.
    Keep independent risk limits and execution claims separate from signals.

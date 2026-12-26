@@ -173,6 +173,18 @@ impl Issuer {
         linear: &[PairFill],
         now: u64,
     ) -> Result<PairExposure> {
+        if self.current(now)?.config.checkpoint.limits.is_some() {
+            return Err(Error::Binding);
+        }
+        self.sync_history(a, spot, linear, now)
+    }
+    pub(super) fn sync_history(
+        &mut self,
+        a: &Approval,
+        spot: &[PairFill],
+        linear: &[PairFill],
+        now: u64,
+    ) -> Result<PairExposure> {
         let s = self.current(now)?;
         if s.active()? != a {
             return Err(Risk::Conflict.into());
@@ -232,6 +244,9 @@ impl State {
         let x = self
             .fills
             .apply(&a, &self.config.opening, &mut self.progress, role, f, at)?;
+        if self.config.checkpoint.limits.is_some() {
+            self.watch.fill(x.unmatched_base_atoms, f.timestamp_ns);
+        }
         Ok(fill_wire::encode(&a, &self.progress, role, f, x))
     }
     pub(super) fn replay_fill(&mut self, c: &[u8], r: &[u8]) -> Result<()> {

@@ -11,6 +11,7 @@ pub(super) struct State {
     pub(super) progress: Progress,
     pub(super) config: Config,
     pub(super) fills: super::fills::Fills,
+    pub(super) watch: super::watch::Watch,
     issued: Vec<Approval>,
 }
 impl State {
@@ -20,6 +21,7 @@ impl State {
             book,
             config: c.clone(),
             fills: Default::default(),
+            watch: Default::default(),
             issued: Vec::new(),
         }
     }
@@ -34,6 +36,14 @@ impl State {
             return Err(Error::Binding);
         }
         let p = &r.package;
+        if self
+            .config
+            .checkpoint
+            .limits
+            .is_some_and(|l| l.asset != p.change.asset)
+        {
+            return Err(Error::Binding);
+        }
         let (s, l) = (&r.spot, &r.linear);
         if ![
             &p.id,
@@ -173,6 +183,9 @@ impl State {
             .any(|row| matches!(&row.event.action,Action::ReleaseUnsent(p) if p==id))
     }
     pub fn replay(&mut self, c: &[u8], receipt: &[u8]) -> Result<()> {
+        if c.starts_with(super::watch_wire::TAG) {
+            return self.replay_sample(c, receipt);
+        }
         if c.starts_with(super::fill_wire::TAG) {
             return self.replay_fill(c, receipt);
         }

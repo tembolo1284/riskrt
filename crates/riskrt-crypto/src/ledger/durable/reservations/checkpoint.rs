@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 pub struct Checkpoint {
     pub(super) directory: PathBuf,
     pub(super) history: u128,
+    pub(super) limits: Option<super::packages::ExposureLimits>,
     pub(super) package_pin: Option<[u8; 32]>,
 }
 
@@ -23,6 +24,7 @@ impl Checkpoint {
         Ok(Self {
             directory: std::path::absolute(directory)?,
             history,
+            limits: None,
             package_pin: None,
         })
     }

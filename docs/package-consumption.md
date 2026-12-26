@@ -112,7 +112,7 @@ venue gate is included.
 
 ## Paired fill recovery
 
-After Book::record for each filled leg, call Book::sync_fills with the
+For unmonitored histories, after Book::record call Book::sync_fills with the
 original approval. When an acceptance and fills arrive together, record
 the verified acceptance first. Recovery checks evidence without writing.
 Reconcile again after recovery. Never resend an order to recover evidence.
@@ -144,3 +144,38 @@ automatic hedging or release follows. Coinbase replay stays separate.
 
     cargo test --offline --locked -p riskrt-crypto --test fill_process
     cargo test --offline --locked --manifest-path integrations/planck/Cargo.toml --test package_fills
+
+## Paper exposure monitoring
+
+For a new paired paper history select Config::with_exposure_limits before
+Desk creation. Use the same limits for recovery. R10P pins the asset,
+absolute base cap (scale 18), USD cap (cents), maximum continuous duration
+and mark lifetime (nanoseconds) in all three headers. Existing histories
+keep their original format. These thresholds escalate observed fills.
+The pre-trade limits still apply independently.
+
+After verified acceptance and the first fill, call Book::monitor with the
+approval and an independent SpotMark on every report and timer tick.
+Use Unix nanoseconds and the configured price ticks. Pass None when marks
+are missing. There is no background timer. The caller must verify source,
+units and clocks. A successful call records evidence even on breach.
+Stop for review on any error or ExposureReview::escalated(). Continue
+collecting evidence. Never resend or release based on a review.
+
+Each new observation adds R10M after its R10F events. Preserve the sequence
+outside the journals. The peak includes the opening residual and each fill.
+Value both peak and current absolute base at the poll mark, rounding up
+to cents. This cannot detect price excursions between observations.
+Size and USD alert above the cap. Time alerts at the deadline, including
+without new fills. Only exact zero ends the timer. A sign change keeps it
+running. The longest interval includes elapsed time before this poll.
+
+Alerts persist even after offset and restart. Missing, stale (age at
+least the lifetime), conflicting, regressing, future, zero or wrong-asset
+marks and unpriceable amounts trigger market review. Late fills, unresolved
+claims and a complete fill prefix interrupted before measurement flag
+uncertainty. Torn streams fail recovery. Book::last_review reads historical
+evidence only. Poll again after recovery. No hedge, release or posting
+is authorized.
+
+    cargo test --offline --locked --manifest-path integrations/planck/Cargo.toml --example dirac_risk_lab
