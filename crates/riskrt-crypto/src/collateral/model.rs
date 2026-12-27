@@ -39,6 +39,8 @@ pub enum Action {
     Freeze,
     /// Trusted reference establishing that neither leg was sent.
     ReleaseUnsent(String),
+    /// Receipt only. Only the paired terminal transition can create this record.
+    ReconcilePaper,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -136,12 +136,17 @@ impl Book<'_> {
         Ok(self.issuer.progress(now()? / 1000)?)
     }
     pub fn snapshot(&self) -> Result<Snapshot> {
+        if self.issuer.terminal_receipt(now()? / 1000)?.is_some() {
+            let _locks = self.check()?;
+            return Ok(self.issuer.snapshot(now()? / 1000)?);
+        }
         Ok(self.issuer.snapshot(now()? / 1000)?)
     }
 
     fn check(&self) -> Result<[Evidence; 2]> {
         if self
-            .snapshot()?
+            .issuer
+            .snapshot(now()? / 1000)?
             .latest
             .is_some_and(|d| d.approval.request() != &self.desk.request)
         {
@@ -157,10 +162,39 @@ impl Book<'_> {
                 return Err(Error::Evidence);
             }
         }
+        if let Some(old) = self.issuer.terminal_receipt(at)? {
+            for (i, e) in locks.iter().enumerate() {
+                if e.end != Some(old.ends[i]) {
+                    return Err(Error::Evidence);
+                }
+            }
+        }
         Ok(locks)
     }
 
+    /// Close the two original orders under both Pauli locks. Never sends or posts.
+    pub fn reconcile_terminal(&mut self, a: &Approval) -> Result<TerminalReceipt> {
+        let (locks, ns) = self.complete_inputs()?;
+        let ends = [
+            locks[0].end.ok_or(Error::Unresolved)?,
+            locks[1].end.ok_or(Error::Unresolved)?,
+        ];
+        Ok(self.issuer.reconcile_terminal(a, ends, ns)?)
+    }
+    pub fn terminal_receipt(&self) -> Result<Option<TerminalReceipt>> {
+        let _locks = self.check()?;
+        Ok(self.issuer.terminal_receipt(now()? / 1000)?)
+    }
+
     fn hedge_inputs(&self) -> Result<([Evidence; 2], u64)> {
+        let pair = self.complete_inputs()?;
+        if pair.0.iter().any(|e| e.blocked) {
+            return Err(Error::Evidence);
+        }
+        Ok(pair)
+    }
+
+    fn complete_inputs(&self) -> Result<([Evidence; 2], u64)> {
         let locks = self.check()?;
         let ns: u64 = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -237,7 +271,7 @@ impl Book<'_> {
     /// lost, inspect and reconcile. There is deliberately no way to reprint it.
     pub fn consume(&mut self, a: &Approval, role: Role, lifetime_ms: u64) -> Result<PaperPlan> {
         let locks = self.check()?;
-        if locks.iter().any(|e| !e.fills.is_empty()) {
+        if locks.iter().any(|e| e.blocked || !e.fills.is_empty()) {
             return Err(Error::Evidence);
         }
         let e = &locks[index(role)];

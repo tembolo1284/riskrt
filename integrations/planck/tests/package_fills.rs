@@ -65,6 +65,9 @@ fn hedge(f: Executed) -> Executed {
     }
 }
 fn append(l: &Lab, role: Role, f: Executed) {
+    push_report(l, role, VenueMessage::Executed(f))
+}
+fn push_report(l: &Lab, role: Role, message: VenueMessage) {
     let ids = l.ids(role);
     let mut r = ReportJournal::recover(&l.dir(role).join("reports.journal"), &ids).unwrap();
     let p = r.checkpoint().clone();
@@ -75,7 +78,7 @@ fn append(l: &Lab, role: Role, f: Executed) {
         p.next_report().checked_add(1).unwrap(),
     )
     .unwrap();
-    r.append(&p, &VenueMessage::Executed(f), &next).unwrap()
+    r.append(&p, &message, &next).unwrap()
 }
 
 #[test]
@@ -400,4 +403,253 @@ fn hedge_requires_unused_target_and_complete_locked_reports() {
         assert!(b.progress().unwrap().linear.is_none());
         assert_eq!(b.snapshot().unwrap().balances, a.reservation().after);
     }
+}
+
+use planck_wire::{CancelReason, CancelRejected, Canceled, OrderRejected, RejectCode};
+use riskrt_crypto::collateral::durable::packages::{EndKind, Status};
+
+fn cancel(l: &Lab, role: Role, id: u64, qty: u32, reason: CancelReason) {
+    push_report(
+        l,
+        role,
+        VenueMessage::Canceled(Canceled {
+            order_id: id,
+            qty,
+            reason,
+            timestamp: first().timestamp,
+        }),
+    )
+}
+
+// Use Pauli's native cancellation writer against a dedicated loopback peer.
+fn request_cancel(l: &Lab) {
+    use pauli_planck::{CancelClaims, CancelPlan, PaperWriteOutcome, TcpSession};
+    use planck_wire::{CancelOrder, LoginAccepted, LoginRequest, Message};
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+        time::Duration,
+    };
+    let d = l.dir(Spot);
+    let ids = l.ids(Spot);
+    let r = ReportJournal::recover(&d.join("reports.journal"), &ids).unwrap();
+    let orders = OrderRegistry::recover(&d.join("orders.journal"), &ids, &r).unwrap();
+    let claims = PaperClaims::recover(&d.join("claims.journal"), &orders, &r).unwrap();
+    let mut cancels =
+        CancelClaims::recover(&d.join("cancels.journal"), &claims, &orders, &r).unwrap();
+    let plan = CancelPlan::prepare(&claims, &orders, &r, 1, 5000).unwrap();
+    let token = plan.confirmation();
+    let approved = plan.approve(&token).unwrap();
+    let peer = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = peer.local_addr().unwrap();
+    let timeout = Duration::from_secs(5);
+    let server = thread::spawn(move || {
+        let (mut s, _) = peer.accept().unwrap();
+        s.set_read_timeout(Some(timeout)).unwrap();
+        let mut req = [0; LoginRequest::SIZE];
+        s.read_exact(&mut req).unwrap();
+        let q = LoginRequest::decode(&req).unwrap();
+        let response = LoginAccepted {
+            session_id: q.client_id as u16,
+            epoch: 100,
+            next_report: q.next_report,
+            live_from: q.next_report,
+            last_client_order_id: 1,
+            idle_timeout_ms: 0,
+        };
+        s.write_all(&response.to_bytes()).unwrap();
+        let mut buf = [0; CancelOrder::SIZE];
+        s.read_exact(&mut buf).unwrap();
+        assert_eq!(CancelOrder::decode(&buf).unwrap().order_id, 7);
+        assert_eq!(s.read(&mut [0]).unwrap(), 0);
+    });
+    let mut tcp = TcpSession::connect(address, &ids, Some(r.checkpoint()), 99, timeout).unwrap();
+    let result = tcp
+        .cancel_paper(&orders, &r, &claims, &mut cancels, approved)
+        .unwrap();
+    result.persistence.unwrap();
+    assert_eq!(result.outcome, PaperWriteOutcome::WriteCompleted);
+    tcp.close();
+    server.join().unwrap();
+}
+
+#[test]
+fn terminal_cancel_race_and_replay_under_both_locks() {
+    let l = Lab::new();
+    let d = l.desk();
+    let (mut b, a) = ready(&l, &d, true);
+    append(&l, Spot, first());
+    b.sync_fills(&a).unwrap();
+    request_cancel(&l);
+    assert!(matches!(b.reconcile_terminal(&a), Err(Error::Unresolved)));
+    cancel(&l, Linear, 8, 1, CancelReason::Disconnected);
+    let file = l.dir(Spot).join("reports.journal");
+    let prefix = fs::read(&file).unwrap();
+    let late = Executed {
+        match_id: 17,
+        qty: 200_000,
+        leaves: 400_000,
+        ..first()
+    };
+    append(&l, Spot, late);
+    let response = VenueMessage::Canceled(Canceled {
+        order_id: 7,
+        qty: 400_000,
+        reason: CancelReason::UserRequested,
+        timestamp: first().timestamp,
+    });
+    push_report(&l, Spot, response);
+    let saved = l.risk.bytes();
+    assert!(matches!(b.reconcile_terminal(&a), Err(Error::Evidence)));
+    assert_eq!(saved, l.risk.bytes());
+    b.sync_fills(&a).unwrap();
+    let x = b.reconcile_terminal(&a).unwrap();
+    assert_eq!(
+        (x.ends[0].kind, x.ends[1].kind),
+        (EndKind::Cancelled, EndKind::Disconnected)
+    );
+    assert_eq!(
+        (x.exposure.spot.filled, x.ends[0].cancelled),
+        (600_000, 400_000)
+    );
+    assert_eq!(x.gross_usd_atoms, 660 * USD);
+    assert_eq!(
+        x.balances.after.cash_free_atoms,
+        a.reservation().after.cash_free_atoms
+    );
+    let saved = l.risk.bytes();
+    push_report(&l, Spot, response);
+    append(&l, Spot, late);
+    assert_eq!(b.reconcile_terminal(&a).unwrap(), x);
+    let floor = x.exposure.sequence;
+    drop(b);
+    let b = d.recover(l.primary(), floor).unwrap();
+    assert_eq!(b.terminal_receipt().unwrap(), Some(x));
+    fs::write(&file, &prefix).unwrap();
+    assert!(b.snapshot().is_err());
+    drop(b);
+    assert!(d.recover(l.primary(), floor).is_err());
+    append(&l, Spot, late);
+    cancel(&l, Spot, 7, 400_000, CancelReason::Disconnected);
+    assert!(d.recover(l.primary(), floor).is_err());
+    assert_eq!(saved, l.risk.bytes());
+}
+
+#[test]
+fn terminal_cancel_refusal_never_releases_working_order() {
+    let l = Lab::new();
+    let d = l.desk();
+    let (mut b, a) = ready(&l, &d, false);
+    request_cancel(&l);
+    assert!(b.consume(&a, Linear, 1000).is_err());
+    let reply = VenueMessage::CancelRejected(CancelRejected {
+        reason: RejectCode::UnknownOrder,
+        order_id: 7,
+    });
+    push_report(&l, Spot, reply);
+    let saved = l.risk.bytes();
+    assert!(matches!(b.reconcile_terminal(&a), Err(Error::Unresolved)));
+    assert_eq!(saved, l.risk.bytes());
+    let f = Executed {
+        qty: 1_000_000,
+        leaves: 0,
+        ..first()
+    };
+    append(&l, Spot, f);
+    b.sync_fills(&a).unwrap();
+    let x = b.reconcile_terminal(&a).unwrap();
+    assert_eq!(x.ends[0].kind, EndKind::Filled);
+    assert_eq!(x.gross_usd_atoms, 300 * USD);
+    assert!(x.balances.after.active.unwrap().frozen);
+}
+
+#[test]
+fn terminal_rejected_order_is_distinct_from_missing_outcome() {
+    let l = Lab::new();
+    let d = l.desk();
+    let mut b = d.create(l.primary()).unwrap();
+    let initial = b.snapshot().unwrap().balances;
+    let a = b.issue().unwrap().approval;
+    let plan = b.consume(&a, Spot, 5000).unwrap();
+    assert!(b.reconcile_terminal(&a).is_err());
+    l.send(Spot, plan, None);
+    assert!(b.reconcile_terminal(&a).is_err());
+    let report = VenueMessage::OrderRejected(OrderRejected {
+        client_order_id: 1,
+        reason: RejectCode::PriceOutOfBand,
+    });
+    push_report(&l, Spot, report);
+    let x = b.reconcile_terminal(&a).unwrap();
+    assert_eq!(x.ends[0].kind, EndKind::Rejected);
+    assert_eq!(x.ends[1].kind, EndKind::Unused);
+    assert_eq!(x.balances.after.cash_free_atoms, initial.cash_free_atoms);
+    assert_eq!(
+        x.balances.after.collateral_free_atoms,
+        initial.collateral_free_atoms
+    );
+    assert!(x.balances.after.active.is_none());
+    assert_eq!(b.issue().unwrap().status, Status::Released);
+    push_report(&l, Spot, report);
+    drop(b);
+    let mut b = d.recover(l.primary(), x.exposure.sequence).unwrap();
+    assert_eq!(b.reconcile_terminal(&a).unwrap(), x);
+    assert!(b.consume(&a, Linear, 1000).is_err());
+}
+
+#[test]
+fn terminal_requires_claim_and_exact_remainder() {
+    let l = Lab::new();
+    let d = l.desk();
+    let (mut b, a) = ready(&l, &d, false);
+    let file = l.dir(Spot).join("reports.journal");
+    let ack = fs::read(&file).unwrap();
+    let saved = l.risk.bytes();
+    for (qty, reason) in [
+        (1_000_000, CancelReason::UserRequested),
+        (999_999, CancelReason::Disconnected),
+        (1_000_000, CancelReason::Unfilled),
+    ] {
+        fs::write(&file, &ack).unwrap();
+        cancel(&l, Spot, 7, qty, reason);
+        assert!(b.reconcile_terminal(&a).is_err());
+        assert_eq!(saved, l.risk.bytes());
+    }
+    fs::write(&file, &ack).unwrap();
+    let before = first().timestamp;
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    request_cancel(&l);
+    assert!(b.reconcile_terminal(&a).is_err());
+    for timestamp in [before, u64::MAX] {
+        push_report(
+            &l,
+            Spot,
+            VenueMessage::Canceled(Canceled {
+                order_id: 7,
+                qty: 1_000_000,
+                reason: CancelReason::UserRequested,
+                timestamp,
+            }),
+        );
+        assert!(matches!(b.reconcile_terminal(&a), Err(Error::Evidence)));
+        assert_eq!(saved, l.risk.bytes());
+        fs::write(&file, &ack).unwrap();
+    }
+    cancel(&l, Spot, 7, 1_000_000, CancelReason::UserRequested);
+    let ids = l.ids(Linear);
+    assert!(b.reconcile_terminal(&a).is_err());
+    drop(ids);
+    assert_eq!(saved, l.risk.bytes());
+    let x = b.reconcile_terminal(&a).unwrap();
+    assert!(x.balances.after.active.is_none());
+    let path = l.dir(Spot).join("cancels.journal");
+    let bytes = fs::read(&path).unwrap();
+    let end = bytes[..bytes.len() - 1]
+        .iter()
+        .rposition(|&v| v == b'\n')
+        .unwrap();
+    fs::write(&path, &bytes[..=end]).unwrap();
+    assert!(b.snapshot().is_err());
+    drop(b);
+    assert!(d.recover(l.primary(), x.exposure.sequence).is_err());
 }

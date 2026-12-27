@@ -27,7 +27,7 @@ Use riskrt_crypto::collateral::durable::packages on Unix. Follow
    entire hold and blocks subsequent evidence and consumption in this API.
 6. A package that has never been consumed may still use the independently
    verified unsent release path. After any consumption all resources remain
-   held even after both acceptances. Terminal reconciliation remains pending.
+   held until a separate terminal reconciliation proves what can be returned.
 
 ## Recovery and compatibility
 
@@ -62,7 +62,7 @@ The Linux failure suite uses SIGKILL and prlimit. Existing Faraday Gates 2
 and 3 cover the managed spot regression. They do not exercise two-leg
 execution. Batch 3 adds the adapter below. Phase 10 starts with fills.
 Hedge completion requires separate review. No live execution,
-wallet posting, collateral release after use or automatic hedge is enabled.
+wallet posting, collateral release on fills or automatic hedge is enabled.
 
 ## Verified paper claims
 
@@ -100,8 +100,8 @@ as authorization to resend. The economic client IDs omit the login epoch.
    recreate a lost plan or repeat an uncertain submission. For unresolved
    or conflicting evidence stop, preserve the original files, inspect risk
    separately with Desk::inspect and use Desk::freeze for uncertainty.
-   Freeze is irreversible here. Keep the full hold after any consumption.
-   Any fill blocks new consumption. Cancellations still require review.
+   Manual freeze is irreversible here. Keep the hold until reconciliation.
+   Any fill or cancellation claim blocks new original consumption.
 
 The R9P1 header extension pins the route in all three streams. Ordinary
 Batch 2 books retain their bytes. Never use low-level issuers as a
@@ -215,3 +215,50 @@ spend. There is no wire plan, Coinbase authorization or accounting posting.
 
     cargo test --locked --offline -p riskrt-crypto --test fill_process hedge_
     cargo test --locked --offline --manifest-path integrations/planck/Cargo.toml --test package_fills hedge_
+
+## Terminal paper reconciliation
+
+Use the locked Planck adapter for the original pair. Keep the same route,
+epoch, verified clock and dedicated Pauli files. The low-level Issuer
+trusts its caller. Never construct LegEnd from a timeout or an operator guess.
+
+1. Record each acceptance with Book::record. Synchronize all fills with
+   Book::sync_fills or use Book::monitor on monitored histories with fills.
+   Include fills received while a cancel was in flight.
+2. Call Book::reconcile_terminal with the original approval. Both histories
+   must agree with the recorded fills. Require a completed submission and
+   rejection, full execution, or authoritative cancellation of the exact
+   remainder for each consumed leg. The other leg may be unused. A user
+   cancellation needs a verified Pauli claim and confirmation. Disconnect
+   requires a venue cancellation report. A rejected cancel alone proves
+   nothing about the remaining order. Preserve uncertainty without retry.
+3. Retain Progress.sequence externally and recover with Desk::recover.
+   Read Book::terminal_receipt to recheck both histories. Progress.pending
+   tracks missing acceptance even for a rejected order. Use the receipt
+   for final status. An identical redelivery returns the original receipt.
+   A missing or changed history blocks recovery. Desk::inspect remains
+   historical only. Never reuse this opening for another package.
+
+R10T adds one event to the existing three streams. Replay recomputes
+the receipt. Use a Batch 4 reader after the first R10T record. Gross USD
+is opening cash adjusted by actual spot fills before fees. Spot lots and
+signed linear contracts describe the original pair only. Derivative
+notional, sale proceeds and acquired inventory create no spendable credit.
+
+| Original pair evidence | Change to the existing hold |
+|---|---|
+| No fills and all uses resolved | Return the full hold once |
+| Matched fills with clean evidence | Return cancelled spot lots or their value at the buy limit |
+| Residual, alert, stale monitored mark or spent hedge | Keep the entire hold |
+| Missing, contradictory or incomplete evidence | Refuse closure and preserve the hold |
+
+For a monitored partial return the last review must still be current
+and strictly inside the mark lifetime. After any fill retain executed
+principal or inventory, price improvement, fee buffer and collateral.
+A late buy taking the total to 0.006 BTC against 0.004 BTC sold leaves
++0.002 BTC. Continue monitoring. A separate HedgeUse stays unresolved
+across restart. An unused hedge approval can no longer be spent.
+This transition sends no orders and makes no wallet or settlement posting.
+
+    cargo test --locked --offline -p riskrt-crypto --test fill_process terminal_
+    cargo test --locked --offline --manifest-path integrations/planck/Cargo.toml --test package_fills terminal_

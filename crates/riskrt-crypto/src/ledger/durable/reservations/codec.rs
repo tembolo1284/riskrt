@@ -37,6 +37,8 @@ pub(super) fn command(e: &Event) -> Vec<u8> {
     match &e.action {
         Action::Reserve => b.push(1),
         Action::Freeze => b.push(2),
+        // Receipt marker only. Never admit as a standalone pool command.
+        Action::ReconcilePaper => b.push(4),
         Action::ReleaseUnsent(proof) => {
             b.push(3);
             text(&mut b, proof);
