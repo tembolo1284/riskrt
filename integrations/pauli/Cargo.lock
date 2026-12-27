@@ -865,6 +865,9 @@ dependencies = [
  "pauli-core",
  "pauli-intent",
  "riskrt-crypto",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

@@ -1,0 +1,44 @@
+{
+  "body": {
+    "accounting_posted": false,
+    "accounts_observed": 5,
+    "cash": [
+      {
+        "account_hash": "0768c15f6db4621a0bce9eedec5bc7e6db69343c992d95d3522e0fac72c9e148",
+        "available": "1250.75",
+        "currency": "USD",
+        "held": "25.00",
+        "total": "1275.75"
+      }
+    ],
+    "cash_currency": "USD",
+    "environment": "fixture",
+    "inactive_accounts": 1,
+    "key_scope": "view-only",
+    "observed_end_ms": 1798300800750,
+    "observed_start_ms": 1798300800000,
+    "portfolio_hash": "11e594f481958c10e3015d0bf0447a22f068a8a647f475df15ce2c7ab4b8f3f1",
+    "positions": [
+      {
+        "account_hash": "3e550937744120857deb310e054e0149c78276d45705dd33070330fbce4037dc",
+        "available": "0.01500000",
+        "currency": "BTC",
+        "held": "0",
+        "total": "0.015"
+      },
+      {
+        "account_hash": "ca039912ad61b0495fb3940cfc83131dfdbf71b89faaf25765d7c5378abf54cd",
+        "available": "0.250000000000000000",
+        "currency": "ETH",
+        "held": "0.05",
+        "total": "0.3"
+      }
+    ],
+    "trading_authorized": false,
+    "unreadable_accounts": [],
+    "venue": "coinbase-spot",
+    "zero_balance_accounts": 1
+  },
+  "body_sha256": "b01fadb1586f7fbe9fcbb64d934a46f7f9ecdc58b9f771604a4eb7119cbb57b3",
+  "schema": "pauli.desk-observation.v1"
+}

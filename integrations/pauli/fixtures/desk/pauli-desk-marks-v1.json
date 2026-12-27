@@ -1,0 +1,41 @@
+{
+  "body": {
+    "accounting_posted": false,
+    "environment": "fixture",
+    "marks": [
+      {
+        "ask": "100000.01",
+        "bid": "100000.00",
+        "product": "BTC-USD",
+        "received_at_ms": 1798300800940,
+        "requested_at_ms": 1798300800860,
+        "venue_time_ms": 1798300800850
+      },
+      {
+        "ask": "4000.01",
+        "bid": "4000.00",
+        "product": "ETH-USD",
+        "received_at_ms": 1798300801040,
+        "requested_at_ms": 1798300800960,
+        "venue_time_ms": 1798300800950
+      },
+      {
+        "ask": "200.01",
+        "bid": "200.00",
+        "product": "SOL-USD",
+        "received_at_ms": 1798300801140,
+        "requested_at_ms": 1798300801060,
+        "venue_time_ms": 1798300801050
+      }
+    ],
+    "observed_end_ms": 1798300801150,
+    "observed_start_ms": 1798300800850,
+    "quote_currency": "USD",
+    "source": "public-top-of-book",
+    "trading_authorized": false,
+    "unavailable": [],
+    "venue": "coinbase-spot"
+  },
+  "body_sha256": "9cadadc2f9fd51f33f355520dfc3302990dab68a5c5881c8ff99fa43361546bd",
+  "schema": "pauli.desk-marks.v1"
+}

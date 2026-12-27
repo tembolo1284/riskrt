@@ -1,0 +1,824 @@
+//! The desk exposure summary, from Pauli's desk files to the
+//! sealed riskrt file.
+//!
+//! The balances and marks are Pauli's own fictional fixtures,
+//! byte for byte. Live cases are built from them here and sealed
+//! the way Pauli seals them.
+
+use riskrt_pauli::desk::{AssetLine, DeskError, Exposure, GrossLine, Refusal, assess};
+
+use serde_json::{Value, json};
+
+use sha2::{Digest, Sha256};
+
+const BALANCES: &str = include_str!("../fixtures/desk/pauli-desk-observation-v1.json");
+const MARKS: &str = include_str!("../fixtures/desk/pauli-desk-marks-v1.json");
+const POLICY: &str = include_str!("../fixtures/desk/exposure-policy.json");
+const EXPOSURE: &str = include_str!("../fixtures/desk/desk-exposure-v1.json");
+
+const BALANCES_SCHEMA: &str = "pauli.desk-observation.v1";
+const MARKS_SCHEMA: &str = "pauli.desk-marks.v1";
+const EXPOSURE_SCHEMA: &str = "riskrt.desk-exposure.v1";
+
+/// When the fixture's balances were first read.
+const BALANCES_START_MS: u64 = 1_798_300_800_000;
+
+/// The end of the fixture's marks, its last clock.
+const FIXTURE_END_MS: u64 = 1_798_300_801_150;
+
+/// A wall clock five seconds after the fixture evidence.
+const NOW_MS: u64 = FIXTURE_END_MS + 5_000;
+
+const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn body(text: &str) -> Value {
+    serde_json::from_str::<Value>(text).unwrap()["body"].clone()
+}
+
+/// Pauli's seal: SHA-256 of the body as compact JSON with
+/// sorted keys.
+fn seal(schema: &str, body: &Value) -> Vec<u8> {
+    let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(body).unwrap()));
+
+    serde_json::to_vec_pretty(&json!({"schema": schema, "body_sha256": digest, "body": body}))
+        .unwrap()
+}
+
+/// A change to one JSON input.
+type Edit = fn(&mut Value);
+
+/// The three inputs of one assessment, as editable JSON.
+struct Case {
+    balances: Value,
+
+    marks: Value,
+
+    policy: Value,
+}
+
+impl Case {
+    fn fixture() -> Self {
+        Self {
+            balances: body(BALANCES),
+
+            marks: body(MARKS),
+
+            policy: serde_json::from_str(POLICY).unwrap(),
+        }
+    }
+
+    fn live() -> Self {
+        let mut case = Self::fixture();
+
+        case.balances["environment"] = json!("live");
+
+        case.marks["environment"] = json!("live");
+
+        case
+    }
+
+    fn at(&self, now_ms: u64) -> Result<Exposure, DeskError> {
+        assess(
+            &seal(BALANCES_SCHEMA, &self.balances),
+            &seal(MARKS_SCHEMA, &self.marks),
+            &serde_json::to_vec(&self.policy).unwrap(),
+            now_ms,
+        )
+    }
+
+    fn run(&self) -> Exposure {
+        self.at(NOW_MS).unwrap()
+    }
+
+    fn refusal(&self) -> DeskError {
+        self.at(NOW_MS).unwrap_err()
+    }
+
+    /// Add a wallet with a balance and keep the counts true.
+    fn add_wallet(&mut self, currency: &str, total: &str, available: &str, held: &str) {
+        self.balances["positions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "account_hash": HASH,
+                "currency": currency,
+                "total": total,
+                "available": available,
+                "held": held,
+            }));
+
+        self.count_one_more();
+    }
+
+    fn add_unreadable(&mut self, currency: &str) {
+        self.balances["unreadable_accounts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "account_hash": HASH,
+                "currency": currency,
+                "reason": "account is not ready",
+            }));
+
+        self.count_one_more();
+    }
+
+    fn count_one_more(&mut self) {
+        let count = self.balances["accounts_observed"].as_u64().unwrap();
+
+        self.balances["accounts_observed"] = json!(count + 1);
+    }
+}
+
+struct Measured<'a> {
+    total: &'a str,
+    available: &'a str,
+    position_lots: u64,
+    mark_ticks: u64,
+    marked_usd: &'a str,
+    utilization_bps: u64,
+    headroom_usd: &'a str,
+    excess_usd: &'a str,
+    breached: bool,
+    concentration_bps: Option<u64>,
+}
+
+fn measured<'a>(exposure: &'a Exposure, product: &str) -> Measured<'a> {
+    let line = exposure
+        .assets
+        .iter()
+        .find(|line| line.product() == product)
+        .unwrap_or_else(|| panic!("no {product} line"));
+
+    match line {
+        AssetLine::Measured {
+            total,
+            available,
+            position_lots,
+            mark_ticks,
+            marked_usd,
+            utilization_bps,
+            headroom_usd,
+            excess_usd,
+            breached,
+            concentration_bps,
+            ..
+        } => Measured {
+            total,
+            available,
+            position_lots: *position_lots,
+            mark_ticks: *mark_ticks,
+            marked_usd,
+            utilization_bps: *utilization_bps,
+            headroom_usd,
+            excess_usd,
+            breached: *breached,
+            concentration_bps: *concentration_bps,
+        },
+
+        AssetLine::Unknown { reason, .. } => panic!("{product} is unknown: {reason}"),
+    }
+}
+
+fn unknown_reason<'a>(exposure: &'a Exposure, product: &str) -> &'a str {
+    match exposure
+        .assets
+        .iter()
+        .find(|line| line.product() == product)
+    {
+        Some(AssetLine::Unknown { reason, .. }) => reason,
+
+        other => panic!("expected an unknown {product} line, found {other:?}"),
+    }
+}
+
+fn gross_usd(exposure: &Exposure) -> (&str, u64, bool) {
+    match &exposure.gross {
+        GrossLine::Measured {
+            marked_usd,
+            utilization_bps,
+            breached,
+            ..
+        } => (marked_usd, *utilization_bps, *breached),
+
+        GrossLine::Unknown { reason, .. } => panic!("gross is unknown: {reason}"),
+    }
+}
+
+fn outside(exposure: &Exposure) -> Vec<(&str, &str)> {
+    exposure
+        .outside
+        .iter()
+        .map(|entry| (entry.currency.as_str(), entry.reason.as_str()))
+        .collect()
+}
+
+#[test]
+fn pauli_fixtures_produce_the_committed_exposure_file() {
+    let exposure = assess(
+        BALANCES.as_bytes(),
+        MARKS.as_bytes(),
+        POLICY.as_bytes(),
+        NOW_MS,
+    )
+    .unwrap();
+
+    assert_eq!(exposure.to_json().unwrap(), EXPOSURE);
+    assert_eq!(Exposure::open(EXPOSURE.as_bytes()).unwrap(), exposure);
+
+    assert_eq!(exposure.environment, "fixture");
+    assert_eq!(exposure.venue, "coinbase-spot");
+    assert_eq!(exposure.valuation, "ask");
+    assert!(!exposure.complete_and_idle);
+    assert!(!exposure.accounting_posted);
+    assert!(!exposure.trading_authorized);
+
+    // 0.015 BTC at 100000.01 is 1500.00015, rounded up.
+    let btc = measured(&exposure, "BTC-USD");
+
+    assert_eq!(btc.total, "0.015");
+    assert_eq!(btc.position_lots, 1_500_000);
+    assert_eq!(btc.mark_ticks, 10_000_001);
+    assert_eq!(btc.marked_usd, "1500.01");
+    assert_eq!(btc.utilization_bps, 7_501);
+    assert_eq!(btc.headroom_usd, "499.99");
+    assert!(!btc.breached);
+    assert_eq!(btc.concentration_bps, Some(5_556));
+
+    // 0.3 ETH at 4000.01 is 1200.003, over its 1000.00 limit.
+    let eth = measured(&exposure, "ETH-USD");
+
+    assert_eq!(eth.total, "0.3");
+    assert_eq!(eth.available, "0.25");
+    assert_eq!(eth.marked_usd, "1200.01");
+    assert_eq!(eth.utilization_bps, 12_001);
+    assert_eq!(eth.headroom_usd, "0.00");
+    assert_eq!(eth.excess_usd, "200.01");
+    assert!(eth.breached);
+    assert_eq!(eth.concentration_bps, Some(4_445));
+
+    // No SOL wallet holds anything: a measured zero.
+    let sol = measured(&exposure, "SOL-USD");
+
+    assert_eq!(sol.total, "0");
+    assert_eq!(sol.marked_usd, "0.00");
+    assert_eq!(sol.concentration_bps, Some(0));
+
+    assert_eq!(gross_usd(&exposure), ("2700.02", 5_401, false));
+    assert!(exposure.outside.is_empty());
+    assert!(exposure.has_breach());
+
+    assert_eq!(
+        exposure.counts(),
+        "3 measured, 0 unknown, gross measured, LIMIT BREACHED, 0 outside"
+    );
+
+    let report = exposure.report();
+
+    assert!(report.contains("ETH-USD  0.3 at 4000.01 = 1200.01 USD, 120.01% of limit 1000.00"));
+    assert!(report.contains("BREACHED"));
+    assert!(report.contains("Not a complete or reconciled portfolio"));
+}
+
+#[test]
+fn a_fixture_is_assessed_on_its_own_clock() {
+    let case = Case::fixture();
+
+    let early = case.at(0).unwrap();
+
+    assert_eq!(early, case.at(u64::MAX).unwrap());
+    assert_eq!(early.assessed_at_ms, FIXTURE_END_MS);
+    assert_eq!(early.evidence_as_of_ms, BALANCES_START_MS);
+}
+
+#[test]
+fn live_evidence_is_assessed_on_the_wall_clock() {
+    let case = Case::live();
+
+    let exposure = case.run();
+
+    assert_eq!(exposure.environment, "live");
+    assert_eq!(exposure.assessed_at_ms, NOW_MS);
+    assert_eq!(gross_usd(&exposure).0, "2700.02");
+
+    // The limit is 120 seconds from the start of the balances.
+    let edge = BALANCES_START_MS + 120_000;
+
+    assert!(case.at(edge).is_ok());
+
+    let stale = case.at(edge + 1).unwrap_err();
+
+    assert_eq!(stale.refusal, Refusal::Stale);
+    assert_eq!(
+        stale.reason,
+        "balances are 120 seconds old, the limit is 120"
+    );
+
+    let future = case.at(BALANCES_START_MS - 1).unwrap_err();
+
+    assert_eq!(future.refusal, Refusal::Future);
+}
+
+#[test]
+fn a_mark_that_cannot_be_used_makes_only_its_product_unknown() {
+    // The BTC book time is 200 seconds before the balances.
+    let mut stale = Case::live();
+
+    stale.marks["marks"][0]["venue_time_ms"] = json!(BALANCES_START_MS - 200_000);
+
+    let exposure = stale.run();
+
+    assert_eq!(
+        unknown_reason(&exposure, "BTC-USD"),
+        "the BTC-USD mark is 206 seconds old, the limit is 120"
+    );
+
+    // The other products are still measured against their own
+    // limits, but no total and no share is stated.
+    let eth = measured(&exposure, "ETH-USD");
+
+    assert_eq!(eth.marked_usd, "1200.01");
+    assert!(eth.breached);
+    assert_eq!(eth.concentration_bps, None);
+
+    match &exposure.gross {
+        GrossLine::Unknown { limit_usd, reason } => {
+            assert_eq!(limit_usd, "5000.00");
+            assert_eq!(reason, "1 of 3 covered products could not be measured");
+        }
+
+        other => panic!("expected an unknown gross, found {other:?}"),
+    }
+
+    assert_eq!(
+        exposure.counts(),
+        "2 measured, 1 unknown, gross unknown, LIMIT BREACHED, 0 outside"
+    );
+
+    // An unknown line survives the file and its self-check.
+    let text = exposure.to_json().unwrap();
+
+    assert_eq!(Exposure::open(text.as_bytes()).unwrap(), exposure);
+
+    // A mark dated after the assessment is not used either.
+    let mut future = Case::live();
+
+    let mark = &mut future.marks["marks"][2];
+
+    mark["venue_time_ms"] = json!(NOW_MS + 1_000);
+    mark["requested_at_ms"] = json!(NOW_MS + 1_000);
+    mark["received_at_ms"] = json!(NOW_MS + 1_100);
+    future.marks["observed_end_ms"] = json!(NOW_MS + 1_200);
+
+    assert_eq!(
+        unknown_reason(&future.run(), "SOL-USD"),
+        "the SOL-USD mark is dated after the assessment"
+    );
+}
+
+#[test]
+fn a_missing_price_is_unknown_with_paulis_reason() {
+    let mut unavailable = Case::live();
+
+    unavailable.marks["marks"].as_array_mut().unwrap().remove(2);
+
+    unavailable.marks["unavailable"] = json!([
+        {"product": "SOL-USD", "reason": "public book request failed"},
+    ]);
+
+    assert_eq!(
+        unknown_reason(&unavailable.run(), "SOL-USD"),
+        "pauli has no SOL-USD price: public book request failed"
+    );
+
+    let mut not_asked = Case::live();
+
+    not_asked.marks["marks"].as_array_mut().unwrap().remove(2);
+
+    assert_eq!(
+        unknown_reason(&not_asked.run(), "SOL-USD"),
+        "pauli published no SOL-USD mark"
+    );
+}
+
+#[test]
+fn an_unreadable_covered_wallet_is_unknown_and_never_zero() {
+    let mut case = Case::live();
+
+    // The ETH wallet is replaced by an unreadable one.
+    case.balances["positions"].as_array_mut().unwrap().remove(1);
+
+    case.balances["unreadable_accounts"] = json!([
+        {"account_hash": HASH, "currency": "ETH", "reason": "account is not ready"},
+    ]);
+
+    let exposure = case.run();
+
+    assert_eq!(
+        unknown_reason(&exposure, "ETH-USD"),
+        "pauli could not read the ETH wallet"
+    );
+
+    assert!(!exposure.gross.is_measured());
+
+    // A covered product is never also listed as outside.
+    assert!(exposure.outside.is_empty());
+}
+
+#[test]
+fn quantities_and_marks_round_against_the_holder() {
+    let mut case = Case::live();
+
+    let wallet = &mut case.balances["positions"][0];
+
+    wallet["total"] = json!("0.000279761234567891");
+    wallet["available"] = json!("0.000279761234567891");
+    wallet["held"] = json!("0");
+
+    case.marks["marks"][0]["bid"] = json!("49280.79");
+    case.marks["marks"][0]["ask"] = json!("49280.801");
+
+    let exposure = case.run();
+
+    let btc = measured(&exposure, "BTC-USD");
+
+    // The quantity is kept exactly and rounds up to lots.
+    assert_eq!(btc.total, "0.000279761234567891");
+    assert_eq!(btc.position_lots, 27_977);
+
+    // The ask rounds up to cents.
+    assert_eq!(btc.mark_ticks, 4_928_081);
+
+    // 27977 lots at 4928081 ticks is 1378.74 cents, rounded up.
+    assert_eq!(btc.marked_usd, "13.79");
+    assert_eq!(btc.utilization_bps, 69);
+}
+
+#[test]
+fn wallets_of_one_currency_are_summed() {
+    let mut case = Case::live();
+
+    case.add_wallet("BTC", "0.005", "0.004", "0.001");
+
+    let exposure = case.run();
+
+    let btc = measured(&exposure, "BTC-USD");
+
+    assert_eq!(btc.total, "0.02");
+    assert_eq!(btc.available, "0.019");
+    assert_eq!(btc.position_lots, 2_000_000);
+
+    // 0.02 BTC at 100000.01 is 2000.0002, one cent over.
+    assert_eq!(btc.marked_usd, "2000.01");
+    assert_eq!(btc.excess_usd, "0.01");
+    assert_eq!(btc.utilization_bps, 10_001);
+    assert!(btc.breached);
+}
+
+#[test]
+fn a_limit_met_exactly_is_not_a_breach() {
+    let mut case = Case::live();
+
+    case.policy["products"]["BTC-USD"]["max_position_usd"] = json!("1500.01");
+
+    let exposure = case.run();
+
+    let btc = measured(&exposure, "BTC-USD");
+
+    assert_eq!(btc.utilization_bps, 10_000);
+    assert_eq!(btc.headroom_usd, "0.00");
+    assert_eq!(btc.excess_usd, "0.00");
+    assert!(!btc.breached);
+
+    case.policy["products"]["BTC-USD"]["max_position_usd"] = json!("1500");
+
+    let exposure = case.run();
+
+    let btc = measured(&exposure, "BTC-USD");
+
+    assert_eq!(btc.excess_usd, "0.01");
+    assert!(btc.breached);
+}
+
+#[test]
+fn wallets_outside_the_limits_are_named_and_not_valued() {
+    let mut case = Case::live();
+
+    case.add_wallet("USDC", "100", "100", "0");
+    case.add_wallet("GRT", "2.503442231234567891", "2.503442231234567891", "0");
+    case.add_unreadable("CLV");
+
+    let exposure = case.run();
+
+    assert_eq!(
+        outside(&exposure),
+        [
+            ("CLV", "wallet unreadable"),
+            ("GRT", "not modelled by riskrt"),
+            ("USDC", "not modelled by riskrt"),
+        ]
+    );
+
+    // Nothing outside changes a number.
+    assert_eq!(gross_usd(&exposure), ("2700.02", 5_401, false));
+
+    assert_eq!(
+        exposure.counts(),
+        "3 measured, 0 unknown, gross measured, LIMIT BREACHED, 3 outside"
+    );
+
+    assert!(
+        exposure
+            .report()
+            .contains("outside  GRT: not modelled by riskrt")
+    );
+
+    // A modelled product without a limit is outside as well.
+    case.policy["products"] = json!({"BTC-USD": {"max_position_usd": "2000"}});
+
+    let exposure = case.run();
+
+    assert_eq!(exposure.assets.len(), 1);
+    assert_eq!(
+        measured(&exposure, "BTC-USD").concentration_bps,
+        Some(10_000)
+    );
+    assert_eq!(gross_usd(&exposure).0, "1500.01");
+
+    assert_eq!(
+        outside(&exposure),
+        [
+            ("CLV", "wallet unreadable"),
+            ("ETH", "no limit in the policy"),
+            ("GRT", "not modelled by riskrt"),
+            ("USDC", "not modelled by riskrt"),
+        ]
+    );
+}
+
+#[test]
+fn inputs_from_different_places_are_refused() {
+    let mut mixed = Case::live();
+
+    mixed.marks["environment"] = json!("fixture");
+
+    let error = mixed.refusal();
+
+    assert_eq!(error.refusal, Refusal::Disagreement);
+    assert_eq!(error.reason, "balances are live, marks are fixture");
+
+    let mut venue = Case::live();
+
+    venue.marks["venue"] = json!("other-venue");
+
+    assert_eq!(venue.refusal().refusal, Refusal::Disagreement);
+
+    // The two files cannot stand in for each other.
+    let swapped = assess(
+        MARKS.as_bytes(),
+        BALANCES.as_bytes(),
+        POLICY.as_bytes(),
+        NOW_MS,
+    )
+    .unwrap_err();
+
+    assert_eq!(swapped.refusal, Refusal::Balances);
+    assert!(
+        swapped
+            .reason
+            .contains("expected pauli.desk-observation.v1")
+    );
+}
+
+#[test]
+fn damaged_or_authoritative_inputs_are_refused() {
+    let edited = BALANCES.replace("\"total\": \"0.015\"", "\"total\": \"0.016\"");
+
+    let error = assess(
+        edited.as_bytes(),
+        MARKS.as_bytes(),
+        POLICY.as_bytes(),
+        NOW_MS,
+    )
+    .unwrap_err();
+
+    assert_eq!(error.refusal, Refusal::Balances);
+    assert!(error.reason.contains("checksum"));
+
+    // Sealed again, the total no longer adds up.
+    let mut resealed = Case::live();
+
+    resealed.balances["positions"][0]["total"] = json!("0.016");
+
+    let error = resealed.refusal();
+
+    assert_eq!(error.refusal, Refusal::Balances);
+    assert_eq!(error.reason, "inconsistent BTC wallet amounts");
+
+    let mut authority = Case::live();
+
+    authority.balances["trading_authorized"] = json!(true);
+
+    assert!(authority.refusal().reason.contains("authority"));
+
+    let mut scope = Case::live();
+
+    scope.balances["key_scope"] = json!("trade");
+
+    assert!(scope.refusal().reason.contains("authority"));
+
+    let mut counts = Case::live();
+
+    counts.balances["accounts_observed"] = json!(9);
+
+    assert_eq!(counts.refusal().reason, "wallet counts do not add up");
+
+    let mut extra = Case::live();
+
+    extra.balances["positions"][0]["usd_value"] = json!("1500");
+
+    assert!(extra.refusal().reason.contains("unexpected layout"));
+
+    let mut crossed = Case::live();
+
+    crossed.marks["marks"][1]["bid"] = json!("4000.02");
+
+    let error = crossed.refusal();
+
+    assert_eq!(error.refusal, Refusal::Marks);
+    assert_eq!(error.reason, "inconsistent ETH-USD mark");
+
+    let mut zero = Case::live();
+
+    zero.marks["marks"][0]["bid"] = json!("0");
+
+    assert_eq!(zero.refusal().refusal, Refusal::Marks);
+}
+
+#[test]
+fn the_policy_has_no_defaults_and_no_loose_ends() {
+    let cases: [(&str, Edit); 11] = [
+        ("expected riskrt.desk-exposure-policy.v1", |policy| {
+            policy["schema"] = json!("riskrt.desk-exposure-policy.v2");
+        }),
+        ("version must be at least 1", |policy| {
+            policy["version"] = json!(0);
+        }),
+        ("max_age_seconds must be between", |policy| {
+            policy["max_age_seconds"] = json!(0);
+        }),
+        ("max_age_seconds must be between", |policy| {
+            policy["max_age_seconds"] = json!(3_601);
+        }),
+        (
+            "max_gross_position_usd must be a positive amount",
+            |policy| {
+                policy["max_gross_position_usd"] = json!("0");
+            },
+        ),
+        (
+            "max_gross_position_usd must be a positive amount",
+            |policy| {
+                policy["max_gross_position_usd"] = json!("5000.001");
+            },
+        ),
+        ("unexpected layout", |policy| {
+            policy["max_gross_position_usd"] = json!(5000);
+        }),
+        ("products must name at least one product", |policy| {
+            policy["products"] = json!({});
+        }),
+        ("riskrt does not model GRT-USD", |policy| {
+            policy["products"]["GRT-USD"] = json!({"max_position_usd": "100"});
+        }),
+        (
+            "BTC-USD max_position_usd must be a positive amount",
+            |policy| {
+                policy["products"]["BTC-USD"]["max_position_usd"] = json!("-1");
+            },
+        ),
+        ("unexpected layout", |policy| {
+            policy["products"]["BTC-USD"]["max_order_usd"] = json!("1");
+        }),
+    ];
+
+    for (expected, edit) in cases {
+        let mut case = Case::live();
+
+        edit(&mut case.policy);
+
+        let error = case.refusal();
+
+        assert_eq!(error.refusal, Refusal::Policy, "{expected}");
+        assert!(error.reason.contains(expected), "{}", error.reason);
+    }
+
+    let missing = assess(BALANCES.as_bytes(), MARKS.as_bytes(), b"", NOW_MS).unwrap_err();
+
+    assert_eq!(missing.refusal, Refusal::Policy);
+}
+
+#[test]
+fn the_policy_that_was_used_is_recorded() {
+    let first = Case::live().run();
+
+    let mut changed = Case::live();
+
+    changed.policy["version"] = json!(2);
+
+    let second = changed.run();
+
+    assert_eq!(first.policy.version, 1);
+    assert_eq!(second.policy.version, 2);
+    assert_ne!(first.policy.sha256, second.policy.sha256);
+
+    assert_eq!(first.inputs.balances.observed_start_ms, BALANCES_START_MS);
+    assert_eq!(first.inputs.marks.observed_end_ms, FIXTURE_END_MS);
+}
+
+#[test]
+fn an_exposure_file_must_follow_from_what_it_records() {
+    let reason = |edit: Edit| {
+        let mut body = body(EXPOSURE);
+
+        edit(&mut body);
+
+        let error = Exposure::open(&seal(EXPOSURE_SCHEMA, &body)).unwrap_err();
+
+        assert_eq!(error.refusal, Refusal::Document);
+
+        error.reason
+    };
+
+    let derived = "numbers do not follow from the recorded quantities and marks";
+
+    assert_eq!(
+        reason(|body| body["assets"][0]["marked_usd"] = json!("1400.01")),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["assets"][0]["position_lots"] = json!(1)),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["assets"][1]["breached"] = json!(false)),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["assets"][2]["concentration_bps"] = json!(1)),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["gross"]["marked_usd"] = json!("2700.03")),
+        derived
+    );
+    assert_eq!(
+        reason(|body| {
+            body["gross"] = json!({"status": "unknown", "limit_usd": "5000.00", "reason": "x"});
+        }),
+        derived
+    );
+
+    assert_eq!(
+        reason(|body| body["complete_and_idle"] = json!(true)),
+        "file claims authority a summary never has"
+    );
+    assert_eq!(
+        reason(|body| body["trading_authorized"] = json!(true)),
+        "file claims authority a summary never has"
+    );
+    assert_eq!(
+        reason(|body| body["valuation"] = json!("mid")),
+        "unknown basis, quote currency or valuation"
+    );
+    assert_eq!(
+        reason(|body| body["assets"].as_array_mut().unwrap().swap(0, 1)),
+        "products are repeated or out of order"
+    );
+    assert_eq!(
+        reason(|body| body["assets"][0]["total"] = json!("0.0150")),
+        "invalid BTC-USD amount"
+    );
+    assert_eq!(
+        reason(|body| {
+            body["outside"] = json!([{"currency": "BTC", "reason": "not modelled by riskrt"}]);
+        }),
+        "invalid, repeated or covered wallet outside"
+    );
+
+    assert!(reason(|body| body["assets"][0]["usd_value"] = json!("1")).contains("layout"));
+    assert!(reason(|body| body["note"] = json!("x")).contains("layout"));
+
+    // Without a new seal an edit is caught by the checksum.
+    let edited = EXPOSURE.replace("\"marked_usd\": \"1500.01\"", "\"marked_usd\": \"1.01\"");
+
+    assert!(
+        Exposure::open(edited.as_bytes())
+            .unwrap_err()
+            .reason
+            .contains("checksum")
+    );
+
+    // Pauli's files are not exposure files.
+    assert!(Exposure::open(BALANCES.as_bytes()).is_err());
+}

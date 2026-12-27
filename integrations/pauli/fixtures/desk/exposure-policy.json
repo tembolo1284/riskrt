@@ -1,0 +1,11 @@
+{
+  "schema": "riskrt.desk-exposure-policy.v1",
+  "version": 1,
+  "max_age_seconds": 120,
+  "max_gross_position_usd": "5000",
+  "products": {
+    "BTC-USD": { "max_position_usd": "2000" },
+    "ETH-USD": { "max_position_usd": "1000" },
+    "SOL-USD": { "max_position_usd": "500" }
+  }
+}

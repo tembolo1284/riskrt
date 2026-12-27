@@ -1,0 +1,132 @@
+# Desk Exposure Summary
+
+## Purpose
+
+The desk shows what Pauli and riskrt recorded. It computes
+no risk number of its own.
+
+This summary is the riskrt half of that: current marked
+exposure in BTC, ETH and SOL, each measured against an
+explicit limit, written as one file the desk can display.
+
+It lives in the Pauli adapter:
+
+~~~text
+riskrt/integrations/pauli/src/desk.rs
+riskrt/integrations/pauli/examples/desk_exposure.rs
+~~~
+
+## Inputs and Output
+
+Pauli publishes two sealed files into a desk snapshot
+directory. riskrt reads both and writes a third.
+
+~~~text
+SNAPSHOT_DIR/pauli/coinbase-accounts.json    pauli.desk-observation.v1
+SNAPSHOT_DIR/pauli/coinbase-marks.json       pauli.desk-marks.v1
+SNAPSHOT_DIR/riskrt/crypto-exposure.json     riskrt.desk-exposure.v1
+~~~
+
+The tool loads no credentials and opens no network
+connection. It writes only the third file, staged beside it
+and renamed into place.
+
+## Rules
+
+- The arithmetic is riskrt-crypto's own: `marked_exposure`,
+  `limit_utilization` and `concentration_bps`.
+- Long inventory is valued at the ask.
+- Rounding is always against the holder. Quantities round up
+  to lots of 0.00000001, marks round up to cents, and values
+  round up to cents.
+- Balances older than `max_age_seconds`, or dated after the
+  assessment, refuse the whole summary. Nothing is written
+  and the previous file is left to age.
+- A product whose wallet Pauli could not read, or whose mark
+  is missing or too old, is reported as unknown with the
+  reason. It is never reported as zero.
+- When any covered product is unknown, no gross total and no
+  concentration is stated.
+- Wallets riskrt does not model, or that have no limit, are
+  named under `outside`. They are not valued.
+- A fixture is fictional. It is assessed on its own clock
+  and is never written into a live snapshot.
+
+## What It Is Not
+
+The summary is diagnostic.
+
+- It rests on venue-observed wallet balances, not on a
+  reconciled riskrt ledger. `summarize_portfolio` is not
+  used, because it requires a complete and idle snapshot.
+- `complete_and_idle`, `accounting_posted` and
+  `trading_authorized` are always false.
+- It reserves nothing and approves no order. Every order
+  still needs its own pre-trade review.
+- The gross limit is measured against the covered products
+  only.
+
+## Limits File
+
+Limits are stated in a JSON file kept outside the repository
+and outside the snapshot directory. There are no defaults.
+
+~~~json
+{
+  "schema": "riskrt.desk-exposure-policy.v1",
+  "version": 1,
+  "max_age_seconds": 120,
+  "max_gross_position_usd": "5000",
+  "products": {
+    "BTC-USD": { "max_position_usd": "2000" },
+    "ETH-USD": { "max_position_usd": "1000" },
+    "SOL-USD": { "max_position_usd": "500" }
+  }
+}
+~~~
+
+Amounts are dollars with at most two decimals, written as
+text. Only BTC-USD, ETH-USD and SOL-USD can be named. The
+version and checksum of the file that was used are recorded
+in every summary.
+
+## Running
+
+From the riskrt repository root:
+
+~~~bash
+cargo run \
+    --offline \
+    --locked \
+    --manifest-path integrations/pauli/Cargo.toml \
+    --example desk_exposure \
+    -- publish SNAPSHOT_DIR POLICY_FILE --watch 15
+~~~
+
+Without `--watch` it publishes once. The lines it prints
+carry no amount.
+
+To check a file and print every number in it:
+
+~~~bash
+cargo run \
+    --offline \
+    --locked \
+    --manifest-path integrations/pauli/Cargo.toml \
+    --example desk_exposure \
+    -- verify SNAPSHOT_DIR/riskrt/crypto-exposure.json
+~~~
+
+`verify` accepts a file only when every number in it can be
+derived again from the quantities, marks and limits it
+records.
+
+## Validation
+
+~~~bash
+./scripts/check-crypto.sh --offline
+~~~
+
+The fixtures under `integrations/pauli/fixtures/desk` are
+Pauli's own fictional desk files and the summary riskrt
+produces from them.

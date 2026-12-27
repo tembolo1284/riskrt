@@ -115,6 +115,7 @@ See also:
 - [Crypto pre-trade risk](docs/crypto-pretrade.md)
 - [Crypto persistence](docs/crypto-persistence.md)
 - [Pauli integration](docs/pauli-riskrt-integration.md)
+- [Desk exposure summary](docs/desk-exposure.md)
 - [Risk-gated Planck execution](docs/crypto-risk-gated-planck.md)
 - [Basis package risk](docs/crypto-basis-package-risk.md)
 - [Carry and stressed collateral](docs/crypto-basis-carry-collateral.md)

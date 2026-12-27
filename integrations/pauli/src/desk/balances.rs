@@ -1,0 +1,188 @@
+//! Pauli's view-only wallet balances,
+//! schema `pauli.desk-observation.v1`.
+//!
+//! The file is accepted whole or not at all. A row whose total
+//! is not exactly its available plus its held amount is damaged.
+
+use serde::Deserialize;
+
+use super::decimal::Decimal;
+
+use super::{Environment, envelope, is_currency, is_hash, is_label, shown};
+
+pub(crate) const SCHEMA: &str = "pauli.desk-observation.v1";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Body {
+    environment: String,
+    venue: String,
+    key_scope: String,
+    portfolio_hash: String,
+    observed_start_ms: u64,
+    observed_end_ms: u64,
+    accounts_observed: u64,
+    zero_balance_accounts: u64,
+    inactive_accounts: u64,
+    unreadable_accounts: Vec<Unreadable>,
+    cash_currency: String,
+    cash: Vec<Wallet>,
+    positions: Vec<Wallet>,
+    accounting_posted: bool,
+    trading_authorized: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wallet {
+    currency: String,
+    account_hash: String,
+    available: String,
+    held: String,
+    total: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Unreadable {
+    currency: String,
+    account_hash: String,
+    reason: String,
+}
+
+/// One non-cash wallet with a balance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Holding {
+    pub(crate) currency: String,
+
+    pub(crate) total: Decimal,
+
+    pub(crate) available: Decimal,
+}
+
+/// A validated balances file.
+#[derive(Debug)]
+pub(crate) struct Balances {
+    pub(crate) environment: Environment,
+
+    pub(crate) venue: String,
+
+    pub(crate) body_sha256: String,
+
+    pub(crate) observed_start_ms: u64,
+
+    pub(crate) observed_end_ms: u64,
+
+    pub(crate) holdings: Vec<Holding>,
+
+    /// Currencies of wallets Pauli could not read.
+    pub(crate) unreadable: Vec<String>,
+}
+
+pub(crate) fn parse(bytes: &[u8]) -> Result<Balances, String> {
+    let opened = envelope::open(bytes, SCHEMA)?;
+
+    let body: Body = serde_json::from_value(opened.body)
+        .map_err(|error| format!("unexpected layout: {}", shown(&error.to_string(), 120)))?;
+
+    let environment =
+        Environment::parse(&body.environment).ok_or("unknown environment".to_owned())?;
+
+    if body.key_scope != "view-only" || body.accounting_posted || body.trading_authorized {
+        return Err("file claims authority riskrt does not accept".to_owned());
+    }
+
+    if !is_label(&body.venue) || !is_hash(&body.portfolio_hash) || !is_currency(&body.cash_currency)
+    {
+        return Err("invalid venue, portfolio hash or cash currency".to_owned());
+    }
+
+    if body.observed_start_ms == 0 || body.observed_end_ms < body.observed_start_ms {
+        return Err("invalid clock".to_owned());
+    }
+
+    for wallet in &body.cash {
+        row(wallet, &body.cash_currency, true)?;
+    }
+
+    let holdings = body
+        .positions
+        .iter()
+        .map(|wallet| row(wallet, &body.cash_currency, false))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let explained = [
+        body.cash.len() as u64,
+        body.positions.len() as u64,
+        body.unreadable_accounts.len() as u64,
+        body.zero_balance_accounts,
+        body.inactive_accounts,
+    ]
+    .iter()
+    .try_fold(0_u64, |sum, count| sum.checked_add(*count));
+
+    if explained != Some(body.accounts_observed) {
+        return Err("wallet counts do not add up".to_owned());
+    }
+
+    let mut unreadable = Vec::with_capacity(body.unreadable_accounts.len());
+
+    for entry in &body.unreadable_accounts {
+        if !is_currency(&entry.currency)
+            || !is_hash(&entry.account_hash)
+            || shown(&entry.reason, 120).is_empty()
+        {
+            return Err("invalid unreadable wallet entry".to_owned());
+        }
+
+        unreadable.push(entry.currency.clone());
+    }
+
+    Ok(Balances {
+        environment,
+
+        venue: body.venue,
+
+        body_sha256: opened.body_sha256,
+
+        observed_start_ms: body.observed_start_ms,
+
+        observed_end_ms: body.observed_end_ms,
+
+        holdings,
+
+        unreadable,
+    })
+}
+
+/// Check one wallet row. An empty wallet is never listed.
+fn row(wallet: &Wallet, cash_currency: &str, cash: bool) -> Result<Holding, String> {
+    if !is_currency(&wallet.currency)
+        || !is_hash(&wallet.account_hash)
+        || (wallet.currency == cash_currency) != cash
+    {
+        return Err("misplaced or invalid wallet row".to_owned());
+    }
+
+    let amounts = (
+        Decimal::parse(&wallet.total),
+        Decimal::parse(&wallet.available),
+        Decimal::parse(&wallet.held),
+    );
+
+    match amounts {
+        (Some(total), Some(available), Some(held))
+            if !total.is_zero() && total.is_sum_of(available, held) =>
+        {
+            Ok(Holding {
+                currency: wallet.currency.clone(),
+
+                total,
+
+                available,
+            })
+        }
+
+        _ => Err(format!("inconsistent {} wallet amounts", wallet.currency)),
+    }
+}

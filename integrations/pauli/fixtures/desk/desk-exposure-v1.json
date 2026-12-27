@@ -1,0 +1,103 @@
+{
+  "body": {
+    "accounting_posted": false,
+    "assessed_at_ms": 1798300801150,
+    "assets": [
+      {
+        "as_of_ms": 1798300800000,
+        "ask": "100000.01",
+        "available": "0.015",
+        "bid": "100000",
+        "breached": false,
+        "concentration_bps": 5556,
+        "excess_usd": "0.00",
+        "headroom_usd": "499.99",
+        "limit_usd": "2000.00",
+        "mark_ticks": 10000001,
+        "marked_usd": "1500.01",
+        "position_lots": 1500000,
+        "product": "BTC-USD",
+        "status": "measured",
+        "total": "0.015",
+        "utilization_bps": 7501
+      },
+      {
+        "as_of_ms": 1798300800000,
+        "ask": "4000.01",
+        "available": "0.25",
+        "bid": "4000",
+        "breached": true,
+        "concentration_bps": 4445,
+        "excess_usd": "200.01",
+        "headroom_usd": "0.00",
+        "limit_usd": "1000.00",
+        "mark_ticks": 400001,
+        "marked_usd": "1200.01",
+        "position_lots": 30000000,
+        "product": "ETH-USD",
+        "status": "measured",
+        "total": "0.3",
+        "utilization_bps": 12001
+      },
+      {
+        "as_of_ms": 1798300800000,
+        "ask": "200.01",
+        "available": "0",
+        "bid": "200",
+        "breached": false,
+        "concentration_bps": 0,
+        "excess_usd": "0.00",
+        "headroom_usd": "500.00",
+        "limit_usd": "500.00",
+        "mark_ticks": 20001,
+        "marked_usd": "0.00",
+        "position_lots": 0,
+        "product": "SOL-USD",
+        "status": "measured",
+        "total": "0",
+        "utilization_bps": 0
+      }
+    ],
+    "basis": "pauli-desk-observation",
+    "complete_and_idle": false,
+    "environment": "fixture",
+    "evidence_as_of_ms": 1798300800000,
+    "gross": {
+      "breached": false,
+      "excess_usd": "0.00",
+      "headroom_usd": "2299.98",
+      "limit_usd": "5000.00",
+      "marked_usd": "2700.02",
+      "status": "measured",
+      "utilization_bps": 5401
+    },
+    "inputs": {
+      "balances": {
+        "body_sha256": "b01fadb1586f7fbe9fcbb64d934a46f7f9ecdc58b9f771604a4eb7119cbb57b3",
+        "observed_end_ms": 1798300800750,
+        "observed_start_ms": 1798300800000
+      },
+      "marks": {
+        "body_sha256": "9cadadc2f9fd51f33f355520dfc3302990dab68a5c5881c8ff99fa43361546bd",
+        "observed_end_ms": 1798300801150,
+        "observed_start_ms": 1798300800850
+      }
+    },
+    "max_age_seconds": 120,
+    "outside": [],
+    "policy": {
+      "sha256": "89e57a9432efc46a2c740b2220cf6f3787625017c9858dd091baa7c96652ddb9",
+      "version": 1
+    },
+    "quote_currency": "USD",
+    "trading_authorized": false,
+    "units": {
+      "price_scale": 2,
+      "quantity_scale": 8
+    },
+    "valuation": "ask",
+    "venue": "coinbase-spot"
+  },
+  "body_sha256": "5181e3771128ad6e14dbc17fe8e1e68682d487e3cc6c3242951ff2a840475a70",
+  "schema": "riskrt.desk-exposure.v1"
+}
