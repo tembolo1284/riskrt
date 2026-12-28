@@ -6,6 +6,7 @@
 //! This module does not perform live order submission.
 
 pub mod ioc_fixture;
+pub mod sell_fixture;
 
 use std::error::Error;
 use std::fmt;
