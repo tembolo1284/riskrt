@@ -48,6 +48,16 @@ struct Unreadable {
     currency: String,
     account_hash: String,
     reason: String,
+
+    /// The venue's amounts for a wallet it reports as not ready to
+    /// trade. Given together or not at all. riskrt checks them and
+    /// uses them for nothing: the wallet stays unreadable.
+    #[serde(default)]
+    available: Option<String>,
+    #[serde(default)]
+    held: Option<String>,
+    #[serde(default)]
+    total: Option<String>,
 }
 
 /// One non-cash wallet with a balance.
@@ -135,6 +145,16 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Balances, String> {
             return Err("invalid unreadable wallet entry".to_owned());
         }
 
+        match (&entry.total, &entry.available, &entry.held) {
+            (None, None, None) => {}
+
+            (Some(total), Some(available), Some(held)) => {
+                amounts(&entry.currency, total, available, held)?;
+            }
+
+            _ => return Err("invalid unreadable wallet entry".to_owned()),
+        }
+
         unreadable.push(entry.currency.clone());
     }
 
@@ -164,18 +184,29 @@ fn row(wallet: &Wallet, cash_currency: &str, cash: bool) -> Result<Holding, Stri
         return Err("misplaced or invalid wallet row".to_owned());
     }
 
-    let amounts = (
-        Decimal::parse(&wallet.total),
-        Decimal::parse(&wallet.available),
-        Decimal::parse(&wallet.held),
+    amounts(
+        &wallet.currency,
+        &wallet.total,
+        &wallet.available,
+        &wallet.held,
+    )
+}
+
+/// Three amounts of one wallet: plain decimals, a total that is not
+/// zero and is exactly the available plus the held amount.
+fn amounts(currency: &str, total: &str, available: &str, held: &str) -> Result<Holding, String> {
+    let parsed = (
+        Decimal::parse(total),
+        Decimal::parse(available),
+        Decimal::parse(held),
     );
 
-    match amounts {
+    match parsed {
         (Some(total), Some(available), Some(held))
             if !total.is_zero() && total.is_sum_of(available, held) =>
         {
             Ok(Holding {
-                currency: wallet.currency.clone(),
+                currency: currency.to_owned(),
 
                 total,
 
@@ -183,6 +214,6 @@ fn row(wallet: &Wallet, cash_currency: &str, cash: bool) -> Result<Holding, Stri
             })
         }
 
-        _ => Err(format!("inconsistent {} wallet amounts", wallet.currency)),
+        _ => Err(format!("inconsistent {currency} wallet amounts")),
     }
 }

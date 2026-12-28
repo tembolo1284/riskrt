@@ -49,6 +49,9 @@ and renamed into place.
   concentration is stated.
 - Wallets riskrt does not model, or that have no limit, are
   named under `outside`. They are not valued.
+- Pauli may give the venue's amounts for a wallet that is not
+  ready to trade. They are checked like any wallet row and
+  used for nothing: the wallet is still unreadable here.
 - A fixture is fictional. It is assessed on its own clock
   and is never written into a live snapshot.
 

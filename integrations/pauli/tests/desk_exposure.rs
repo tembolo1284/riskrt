@@ -557,6 +557,62 @@ fn wallets_outside_the_limits_are_named_and_not_valued() {
 }
 
 #[test]
+fn amounts_on_a_not_ready_wallet_are_checked_and_change_nothing() {
+    let mut plain = Case::live();
+    plain.add_unreadable("CLV");
+    let expected = plain.run();
+
+    // The same wallet, now with the amounts the venue reports for it.
+    let with_amounts = |extra: Value| {
+        let mut case = Case::live();
+        case.add_unreadable("CLV");
+        let entry = &mut case.balances["unreadable_accounts"][0];
+        for (key, value) in extra.as_object().unwrap() {
+            entry[key] = value.clone();
+        }
+        case
+    };
+
+    let case = with_amounts(json!({"total": "12.75", "available": "12.5", "held": "0.25"}));
+    let exposure = case.run();
+
+    // It stays outside, and no number moves.
+    assert_eq!(outside(&exposure), [("CLV", "wallet unreadable")]);
+    assert_eq!(gross_usd(&exposure), gross_usd(&expected));
+    assert_eq!(exposure.counts(), expected.counts());
+
+    // A covered wallet that is not ready stays unknown, never zero and
+    // never the amount it reports.
+    let mut covered = Case::live();
+    covered.balances["positions"]
+        .as_array_mut()
+        .unwrap()
+        .remove(1);
+    covered.balances["unreadable_accounts"] = json!([{
+        "account_hash": HASH,
+        "currency": "ETH",
+        "reason": "account is not ready",
+        "total": "0.3",
+        "available": "0.3",
+        "held": "0",
+    }]);
+    assert!(covered.run().counts().starts_with("2 measured, 1 unknown"));
+
+    // Amounts come all together or not at all, and must add up.
+    for bad in [
+        json!({"total": "12.75"}),
+        json!({"available": "12.5", "held": "0.25"}),
+        json!({"total": "12.76", "available": "12.5", "held": "0.25"}),
+        json!({"total": "0", "available": "0", "held": "0"}),
+        json!({"total": "-12.75", "available": "12.5", "held": "0.25"}),
+        json!({"total": "12.75", "available": "12.5", "held": "0.25", "note": "x"}),
+    ] {
+        let error = with_amounts(bad.clone()).refusal();
+        assert_eq!(error.refusal, Refusal::Balances, "{bad}");
+    }
+}
+
+#[test]
 fn inputs_from_different_places_are_refused() {
     let mut mixed = Case::live();
 
