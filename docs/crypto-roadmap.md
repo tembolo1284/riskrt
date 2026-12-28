@@ -90,7 +90,7 @@ Status definitions:
 | 8A | Stressed collateral adequacy | Implemented |
 | 8B | Cash and collateral reservation model | Independent paper checkpoints implemented |
 | 9 | Durable multi-leg approval issuance | Paper issuance, consumption and verified claims implemented |
-| 10 | Partial-fill hedge completion and recovery | Original paper legs reconciled, consumed hedge outcomes pending |
+| 10 | Partial-fill hedge completion and recovery | Validated for paper hedge replay. Managed paired execution remains open. |
 | 11 | Realized funding and settlement accounting | Planned |
 | 12 | Options and volatility risk | Planned |
 | 13 | Portfolio scenario revaluation | Planned |
@@ -823,8 +823,12 @@ Replayed reports must not duplicate accounting.
 #### Batch 5 independent paper hedge execution and handoff
 
 Base 336df8d includes terminal reconciliation and read-only desk exposure.
-Use Rust 1.97.0 and the Pauli e17b698 adapter. Keep the five full commit
-IDs in the run pins, the report manifests and the external sequence floor.
+Batch 5 first passed with Pauli e17b698. The published riskrt merge
+1a03426 combines hedge recovery (c8bca48) and the synthetic sell adapter
+(291b683). The combined run used Rust 1.97.0 and Pauli 9dad4a4.
+Five hedge tests passed in debug and release. Managed spot Gates 2 and 3
+matched eight receipt pairs. Sequence 7 stayed unsent in every case.
+Keep merge.pins, the evidence checksums and the external sequence floor.
 The two-client instructions in package-consumption.md still apply to
 existing histories. Never attach a new plan to an earlier risk-only spend.
 
@@ -1165,9 +1169,9 @@ Coordinate toolchain changes across repositories.
 
 1. Retain the accepted Gate 3 pins and local evidence.
 2. Retain independent checkpoints and rehearse recovery for paper packages.
-3. Verify the independent hedge paper suite, archive the handoff evidence
-   and document all remaining holds before Phase 11. Keep the desk view
-   read-only and establish a reconciled portfolio input for risk decisions.
+3. Build a reconciled portfolio snapshot for Phase 11. Bind account,
+   positions, cash, holds, working orders, uncertain submissions and fresh
+   marks to one version. Refuse incomplete inputs. Keep the desk view read-only.
 4. Evaluate exit rules in Dirac paper research before considering live use.
    Include executable spread, fees, funding, time limits and hedge failure.
    Keep independent risk limits and execution claims separate from signals.

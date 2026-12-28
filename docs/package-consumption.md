@@ -262,3 +262,19 @@ This transition sends no orders and makes no wallet or settlement posting.
 
     cargo test --locked --offline -p riskrt-crypto --test fill_process terminal_
     cargo test --locked --offline --manifest-path integrations/planck/Cargo.toml --test package_fills terminal_
+
+## Independent paper hedge recovery
+
+The two-client procedure above leaves a consumed hedge unresolved.
+Never attach a new order to that spend. A new three-client history starts
+with Desk::new_with_hedge. Follow the [Batch 5 procedure](crypto-roadmap.md#batch-5-independent-paper-hedge-execution-and-handoff).
+
+Book::reconcile_terminal preserves the original pair receipt. Once all
+three locked histories agree, Book::reconcile_hedge records the combined
+outcome. Read Book::hedge_history after recovery with an R10X-capable
+reader and the retained sequence floor. Missing evidence blocks closure.
+Never retry an uncertain submission.
+
+The combined receipt can show zero net exposure while the original hold
+remains frozen. Settlement still requires separate evidence for fees,
+funding, collateral and ledger postings. No live authority follows.
