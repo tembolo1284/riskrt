@@ -878,3 +878,7 @@ fn an_exposure_file_must_follow_from_what_it_records() {
     // Pauli's files are not exposure files.
     assert!(Exposure::open(BALANCES.as_bytes()).is_err());
 }
+
+#[cfg(unix)]
+#[path = "desk_exposure/reconciliation.rs"]
+mod reconciliation;

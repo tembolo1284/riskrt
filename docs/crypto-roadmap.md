@@ -1174,7 +1174,7 @@ Coordinate toolchain changes across repositories.
 
 1. Retain the accepted Gate 3 pins and local evidence.
 2. Retain independent checkpoints and rehearse recovery for paper packages.
-3. Extend the Phase 11 paper snapshot to verified external sources. Bind account,
+3. Batch 2 cross-checks pinned Pauli fixture files. Next verify external account,
    positions, cash, holds, working orders, uncertain submissions and fresh
    marks to one version. Refuse incomplete inputs. Keep the desk view read-only.
 4. Evaluate exit rules in Dirac paper research before considering live use.
