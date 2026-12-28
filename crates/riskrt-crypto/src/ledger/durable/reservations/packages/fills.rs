@@ -86,6 +86,11 @@ impl Fills {
         })
     }
 
+    pub(super) fn has_order(&self, id: u64) -> bool {
+        self.events
+            .iter()
+            .any(|v| v.first().is_some_and(|f| f.order_id == id))
+    }
     // Only mutate a private candidate or an unpublished replay.
     fn apply(
         &mut self,
@@ -129,34 +134,54 @@ impl Fills {
             return Err(Risk::Duplicate.into());
         }
         let ins = &row.consumption.instruction;
-        let buy = ins.signed_quantity > 0;
-        if f.ticks == 0
-            || (buy && f.ticks > ins.limit_ticks)
-            || (!buy && f.ticks < ins.limit_ticks)
-            || (ins.leg.post_only && f.taker)
-        {
+        if ins.leg.post_only && f.taker {
             return Err(Risk::Price.into());
         }
-        let c = &a.request().package.change;
-        let u = match role {
-            Role::Spot => o.universe.spot.get(&c.asset),
-            Role::Linear => o.universe.linear.get(&c.instrument_id).map(|s| &s.units),
-        }
-        .ok_or(Risk::Scope)?;
-        let t = &mut self.totals[i];
-        t.filled = t.filled.checked_add(f.qty).ok_or(Risk::Overflow)?;
-        if ins.signed_quantity.unsigned_abs().checked_sub(t.filled) != Some(f.leaves) {
-            return Err(Risk::Conflict.into());
-        }
-        let base = total_base(t.filled, *u).map_err(|_| Risk::Overflow)?;
-        t.signed_base_atoms = if buy { base } else { -base };
-        let value = exact_quote_atoms(f.qty, f.ticks, *u).map_err(|_| Risk::Overflow)?;
-        t.quote_atoms = t.quote_atoms.checked_add(value).ok_or(Risk::Overflow)?;
+        extend_leg(
+            &mut self.totals[i],
+            a,
+            o,
+            role,
+            ins.signed_quantity,
+            ins.limit_ticks,
+            f,
+        )?;
         self.events[i].push(f);
         p.sequence = p.sequence.checked_add(1).ok_or(Risk::Overflow)?;
         p.at = now;
         self.exposure(a, p.sequence)
     }
+}
+
+pub(super) fn extend_leg(
+    t: &mut LegExposure,
+    a: &Approval,
+    o: &Opening,
+    role: Role,
+    signed: i64,
+    limit: u64,
+    f: PairFill,
+) -> Result<()> {
+    let buy = signed > 0;
+    if f.ticks == 0 || (buy && f.ticks > limit) || (!buy && f.ticks < limit) {
+        return Err(Risk::Price.into());
+    }
+    let c = &a.request().package.change;
+    let u = match role {
+        Role::Spot => o.universe.spot.get(&c.asset),
+        Role::Linear => o.universe.linear.get(&c.instrument_id).map(|s| &s.units),
+    }
+    .ok_or(Risk::Scope)?;
+    t.filled = t.filled.checked_add(f.qty).ok_or(Risk::Overflow)?;
+    if signed.unsigned_abs().checked_sub(t.filled) != Some(f.leaves) {
+        return Err(Risk::Conflict.into());
+    }
+    let base = total_base(t.filled, *u).map_err(|_| Risk::Overflow)?;
+    t.signed_base_atoms = if buy { base } else { -base };
+    let value = exact_quote_atoms(f.qty, f.ticks, *u).map_err(|_| Risk::Overflow)?;
+    t.quote_atoms = t.quote_atoms.checked_add(value).ok_or(Risk::Overflow)?;
+    t.remaining = f.leaves;
+    Ok(())
 }
 
 impl Issuer {
@@ -182,14 +207,14 @@ impl Issuer {
         if self.current(now)?.config.checkpoint.limits.is_some() {
             return Err(Error::Binding);
         }
-        self.sync_history(a, spot, linear, now)
+        self.sync_history(a, [spot, linear, &[]], now, 0)
     }
     pub(super) fn sync_history(
         &mut self,
         a: &Approval,
-        spot: &[PairFill],
-        linear: &[PairFill],
+        [spot, linear, hedge]: [&[PairFill]; 3],
         now: u64,
+        ns: u64,
     ) -> Result<PairExposure> {
         let s = self.current(now)?;
         if s.observed()? != a {
@@ -208,24 +233,46 @@ impl Issuer {
             {
                 return Err(Risk::Time.into());
             }
-            pending.extend(tail.iter().map(|f| (role, *f)));
+            if s.closed.is_some() && !tail.is_empty() {
+                return Err(Error::Diverged);
+            }
+            pending.extend(tail.iter().map(|f| (Some(role), *f)));
         }
+        if hedge.len() > MAX_FILLS_PER_LEG {
+            return Err(Risk::Capacity.into());
+        }
+        let tail = hedge
+            .strip_prefix(s.execution.fills.as_slice())
+            .ok_or(Error::Diverged)?;
+        pending.extend(tail.iter().map(|f| (None, *f)));
         if pending.is_empty() {
             return self.exposure(a, now);
         }
-        if s.closed.is_some() {
-            return Err(Error::Diverged);
-        }
-        // Stable ties preserve client order, then spot before linear.
+        // Stable ties preserve client order, then spot, linear and hedge.
         pending.sort_by_key(|(_, f)| f.timestamp_ns);
         let mut fills = s.fills.clone();
         let mut p = s.progress.clone();
+        let mut exec = s.execution.clone();
         for &(role, f) in &pending {
-            fills.apply(a, &s.config.opening, &mut p, role, f, now)?;
+            if let Some(role) = role {
+                if exec.ack.as_ref().is_some_and(|v| v.order_id == f.order_id) {
+                    return Err(Risk::Identity.into());
+                }
+                fills.apply(a, &s.config.opening, &mut p, role, f, now)?;
+            } else {
+                exec.add(s, f, ns)?;
+            }
         }
+        s.progress
+            .sequence
+            .checked_add(pending.len() as u64)
+            .ok_or(Risk::Overflow)?;
         let mut state = self.state.take().ok_or(Error::Poisoned)?;
         for (role, f) in pending {
-            let (c, r) = state.apply_fill(role, f, now)?;
+            let (c, r) = match role {
+                Some(role) => state.apply_fill(role, f, now)?,
+                None => state.apply_execution(super::execution::Step::Fill(f), ns)?,
+            };
             self.files.append_encoded(&c, &r)?;
         }
         self.state = Some(state);
@@ -250,11 +297,23 @@ impl Config {
 impl State {
     fn apply_fill(&mut self, role: Role, f: PairFill, at: u64) -> Result<(Vec<u8>, Vec<u8>)> {
         let a = self.active()?.clone();
+        if self
+            .execution
+            .ack
+            .as_ref()
+            .is_some_and(|v| v.order_id == f.order_id)
+        {
+            return Err(Risk::Identity.into());
+        }
         let x = self
             .fills
             .apply(&a, &self.config.opening, &mut self.progress, role, f, at)?;
         if self.config.checkpoint.limits.is_some() {
-            self.watch.fill(x.unmatched_base_atoms, f.timestamp_ns);
+            let net = x
+                .unmatched_base_atoms
+                .checked_add(self.execution.leg.signed_base_atoms)
+                .ok_or(Risk::Overflow)?;
+            self.watch.fill(net, f.timestamp_ns);
         }
         Ok(fill_wire::encode(&a, &self.progress, role, f, x))
     }

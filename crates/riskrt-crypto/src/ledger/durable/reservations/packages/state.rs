@@ -8,6 +8,7 @@ use crate::math::inside_collar;
 // Book is the sole balance owner. The index retains request tombstones.
 pub(super) struct State {
     book: Book,
+    pub(super) execution: super::HedgeHistory,
     pub(super) closed: Option<super::TerminalReceipt>,
     pub(super) progress: Progress,
     pub(super) config: Config,
@@ -21,6 +22,7 @@ impl State {
         Self {
             progress: Progress::new(book.view().at),
             book,
+            execution: Default::default(),
             closed: None,
             config: c.clone(),
             fills: Default::default(),
@@ -187,6 +189,9 @@ impl State {
             .any(|row| matches!(&row.event.action,Action::ReleaseUnsent(p) if p==id))
     }
     pub fn replay(&mut self, c: &[u8], receipt: &[u8]) -> Result<()> {
+        if c.starts_with(b"R10X") {
+            return self.replay_execution(c, receipt);
+        }
         if c.starts_with(b"R10T") {
             return self.replay_terminal(c, receipt);
         }
