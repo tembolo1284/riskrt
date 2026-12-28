@@ -192,7 +192,7 @@ impl Issuer {
         now: u64,
     ) -> Result<PairExposure> {
         let s = self.current(now)?;
-        if s.active()? != a {
+        if s.observed()? != a {
             return Err(Risk::Conflict.into());
         }
         let mut pending = Vec::new();
@@ -212,6 +212,9 @@ impl Issuer {
         }
         if pending.is_empty() {
             return self.exposure(a, now);
+        }
+        if s.closed.is_some() {
+            return Err(Error::Diverged);
         }
         // Stable ties preserve client order, then spot before linear.
         pending.sort_by_key(|(_, f)| f.timestamp_ns);
@@ -262,5 +265,57 @@ impl State {
             return Err(Error::Diverged);
         }
         Ok(())
+    }
+}
+
+impl Fills {
+    pub(super) fn verify_end(
+        &self,
+        role: Role,
+        x: LegExposure,
+        p: &Progress,
+        end: super::LegEnd,
+        ns: u64,
+    ) -> Result<()> {
+        use super::EndKind::*;
+        let e = end;
+        if e.digest == [0; 32] {
+            return Err(Error::Binding);
+        }
+        let empty = e.order_id == 0 && e.cancelled == 0 && e.at_ns == 0 && x.filled == 0;
+        let Some(row) = p.record(role) else {
+            return if empty && e.kind == Unused && e.use_sequence == 0 {
+                Ok(())
+            } else {
+                Err(Error::Binding)
+            };
+        };
+        if e.use_sequence != row.consumption.sequence {
+            return Err(Error::Binding);
+        }
+        if e.kind == Rejected && row.acceptance.is_none() && empty {
+            return Ok(());
+        }
+        let last = self.events[index(role)].last();
+        if row.acceptance.is_none()
+            || e.order_id == 0
+            || e.at_ns == 0
+            || e.at_ns > ns
+            || e.at_ns / super::hedge::SEC < row.consumption.at
+            || last.is_some_and(|f| f.order_id != e.order_id || f.timestamp_ns > e.at_ns)
+        {
+            return Err(Error::Binding);
+        }
+        match e.kind {
+            Filled
+                if x.remaining == 0
+                    && e.cancelled == 0
+                    && last.is_some_and(|f| f.timestamp_ns == e.at_ns) =>
+            {
+                Ok(())
+            }
+            Cancelled | Disconnected if e.cancelled > 0 && e.cancelled == x.remaining => Ok(()),
+            _ => Err(Risk::Conflict.into()),
+        }
     }
 }

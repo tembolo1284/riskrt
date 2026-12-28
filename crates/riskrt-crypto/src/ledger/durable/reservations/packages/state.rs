@@ -8,6 +8,7 @@ use crate::math::inside_collar;
 // Book is the sole balance owner. The index retains request tombstones.
 pub(super) struct State {
     book: Book,
+    pub(super) closed: Option<super::TerminalReceipt>,
     pub(super) progress: Progress,
     pub(super) config: Config,
     pub(super) fills: super::fills::Fills,
@@ -20,6 +21,7 @@ impl State {
         Self {
             progress: Progress::new(book.view().at),
             book,
+            closed: None,
             config: c.clone(),
             fills: Default::default(),
             watch: Default::default(),
@@ -152,7 +154,7 @@ impl State {
     }
     fn decision(&self, a: &Approval, now: u64) -> Decision {
         let status = match self.successor(a) {
-            Some(row) if row.event.action == Action::Freeze => Status::Frozen,
+            Some(row) if row.after.active.is_some() => Status::Frozen,
             Some(_) => Status::Released,
             None if now >= a.expires_at() => Status::ExpiredHeld,
             None => Status::Reserved,
@@ -185,6 +187,9 @@ impl State {
             .any(|row| matches!(&row.event.action,Action::ReleaseUnsent(p) if p==id))
     }
     pub fn replay(&mut self, c: &[u8], receipt: &[u8]) -> Result<()> {
+        if c.starts_with(b"R10T") {
+            return self.replay_terminal(c, receipt);
+        }
         if c.starts_with(super::hedge_wire::TAG) {
             return self.replay_hedge(c, receipt);
         }
@@ -201,6 +206,186 @@ impl State {
         let row = self.apply(&r, event.action, event.at)?;
         let (expected, result) = activity::package(&r, &row, &self.progress);
         if expected != c || result != receipt {
+            return Err(Error::Diverged);
+        }
+        Ok(())
+    }
+}
+
+use super::super::codec::{self, put, take, text};
+use super::{EndKind, HedgeUse, LegEnd, Role, TerminalReceipt, hedge::SEC};
+use crate::ledger::exact_quote_atoms;
+
+impl State {
+    // Continue timer observations of a sealed residual without reopening execution.
+    pub(super) fn observed(&self) -> Result<&Approval> {
+        if self.closed.is_some() && self.view().active.is_some() {
+            return self.issued.last().ok_or(Error::Diverged);
+        }
+        self.active()
+    }
+
+    pub(super) fn close(&mut self, ends: [LegEnd; 2], ns: u64) -> Result<(Vec<u8>, Vec<u8>)> {
+        let a = self.active()?.clone();
+        let p = &self.progress;
+        if self.closed.is_some()
+            || !p.used()
+            || ns / SEC < p.at
+            || ns < self.watch.last_ns
+            || self.watch.dirty
+            || self.view() != &a.reservation().after
+        {
+            return Err(Risk::Active.into());
+        }
+        let [s, l] = ends;
+        if s.digest == l.digest || (s.order_id != 0 && s.order_id == l.order_id) {
+            return Err(Risk::Identity.into());
+        }
+        let seq = p.sequence.checked_add(1).ok_or(Risk::Overflow)?;
+        let x = self.fills.exposure(&a, seq)?;
+        self.fills.verify_end(Role::Spot, x.spot, p, s, ns)?;
+        self.fills.verify_end(Role::Linear, x.linear, p, l, ns)?;
+        let unresolved = self.hedge.as_ref().and_then(|h| h.used.clone());
+        let o = &self.config.opening;
+        let c = &a.request().package.change;
+        let spot = o.snapshot.spot.get(&c.asset).ok_or(Risk::Scope)?;
+        let linear = o.snapshot.linear.get(&c.instrument_id).ok_or(Risk::Scope)?;
+        let buy = c.spot_lots_delta > 0;
+        let (lots, quote) = (x.spot.filled, x.spot.quote_atoms);
+        let gross = if buy {
+            o.total_usd_atoms.checked_sub(quote)
+        } else {
+            o.total_usd_atoms.checked_add(quote)
+        }
+        .ok_or(Risk::Overflow)?;
+        let position = if buy {
+            spot.position_lots.checked_add(lots)
+        } else {
+            spot.position_lots.checked_sub(lots)
+        }
+        .ok_or(Risk::Overflow)?;
+        let delta = i128::from(x.linear.filled) * i128::from(c.contracts_delta.signum());
+        let contracts = i64::try_from(i128::from(linear.position.contracts) + delta)
+            .map_err(|_| Risk::Overflow)?;
+
+        // Only zero fills permit the whole hold to be returned. For clean matched
+        // fills keep executed principal, price improvement, fees and collateral.
+        let empty = !self.fills.started() && unresolved.is_none();
+        let matched = !empty
+            && unresolved.is_none()
+            && x.unmatched_base_atoms == 0
+            && self.config.checkpoint.limits.is_none_or(|limits| {
+                self.watch.last.is_some_and(|v| {
+                    !v.escalated()
+                        && v.sequence == p.sequence
+                        && v.net_base_atoms == 0
+                        && v.mark.is_some_and(|m| {
+                            ns.checked_sub(m.at_ns)
+                                .is_some_and(|age| age < limits.max_mark_age_ns)
+                        })
+                })
+            });
+        let mut cash = 0;
+        let mut inventory = 0;
+        if matched && s.cancelled > 0 {
+            if buy {
+                cash = exact_quote_atoms(
+                    s.cancelled,
+                    a.request().package.spot_limit_ticks,
+                    spot.units,
+                )
+                .map_err(|_| Risk::Overflow)?;
+            } else {
+                inventory = s.cancelled
+            }
+        }
+        let hold = self.view().active.as_ref().ok_or(Error::Binding)?;
+        if (buy && cash.checked_add(quote).ok_or(Risk::Overflow)? > hold.purchase_atoms)
+            || (!buy && inventory.checked_add(lots).ok_or(Risk::Overflow)? > hold.sell_lots)
+        {
+            return Err(Risk::InsufficientCash.into());
+        }
+
+        let mut cmd = b"R10T".to_vec();
+        put!(cmd, ns);
+        for v in ends {
+            cmd.push(v.kind as u8);
+            put!(cmd, v.use_sequence, v.order_id, v.cancelled, v.at_ns);
+            cmd.extend(v.digest);
+        }
+        cmd.extend(activity::package(a.request(), a.reservation(), p).1);
+        if let Some(HedgeUse {
+            approval_id,
+            sequence,
+            at_ns,
+            attempt_id,
+        }) = &unresolved
+        {
+            cmd.push(1);
+            put!(cmd, approval_id.0, approval_id.1, *sequence, *at_ns);
+            text(&mut cmd, attempt_id);
+        } else {
+            cmd.push(0)
+        }
+        let mut receipt = cmd.clone();
+        put!(
+            receipt,
+            seq,
+            gross,
+            position,
+            contracts,
+            x.unmatched_base_atoms
+        );
+        for leg in [x.spot, x.linear] {
+            put!(
+                receipt,
+                leg.filled,
+                leg.remaining,
+                leg.signed_base_atoms,
+                leg.quote_atoms
+            );
+        }
+        let balances = self.book.close_pair(ns / SEC, empty, cash, inventory)?;
+        codec::balances(&mut receipt, &balances.after);
+        self.closed = Some(TerminalReceipt {
+            ends,
+            exposure: x,
+            at_ns: ns,
+            gross_usd_atoms: gross,
+            position_lots: position,
+            contracts,
+            unresolved_hedge: unresolved,
+            balances,
+        });
+        self.progress.sequence = seq;
+        self.progress.at = ns / SEC;
+        self.watch.last_ns = ns;
+        Ok((cmd, receipt))
+    }
+
+    fn replay_terminal(&mut self, c: &[u8], r: &[u8]) -> Result<()> {
+        let mut b = c.strip_prefix(b"R10T").ok_or(Error::InvalidRecord)?;
+        let ns = u64::from_le_bytes(take(&mut b)?);
+        let mut leg = || -> Result<LegEnd> {
+            let kind = match take(&mut b)? {
+                [0] => EndKind::Unused,
+                [1] => EndKind::Rejected,
+                [2] => EndKind::Filled,
+                [3] => EndKind::Cancelled,
+                [4] => EndKind::Disconnected,
+                _ => return Err(Error::InvalidRecord),
+            };
+            Ok(LegEnd {
+                kind,
+                use_sequence: u64::from_le_bytes(take(&mut b)?),
+                order_id: u64::from_le_bytes(take(&mut b)?),
+                cancelled: u64::from_le_bytes(take(&mut b)?),
+                at_ns: u64::from_le_bytes(take(&mut b)?),
+                digest: take(&mut b)?,
+            })
+        };
+        let (cmd, receipt) = self.close([leg()?, leg()?], ns)?;
+        if cmd != c || receipt != r {
             return Err(Error::Diverged);
         }
         Ok(())

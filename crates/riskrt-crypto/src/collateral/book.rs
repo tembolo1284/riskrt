@@ -37,6 +37,14 @@ impl Book {
 
     /// Exact duplicates return the historical receipt. Current funds are in view().
     pub fn apply(&mut self, event: Event) -> Result<&Record, E> {
+        if event.action == Action::ReconcilePaper
+            || self
+                .records
+                .last()
+                .is_some_and(|r| r.event.action == Action::ReconcilePaper)
+        {
+            return Err(E::Conflict);
+        }
         let index = usize::try_from(event.sequence)
             .map_err(|_| E::Overflow)?
             .checked_sub(1)
@@ -130,5 +138,46 @@ impl Book {
             }
         }
         Ok(book)
+    }
+}
+
+#[cfg(unix)]
+impl Book {
+    // One final record. A new package requires a newly reconciled opening.
+    pub(crate) fn close_pair(
+        &mut self,
+        at: u64,
+        empty: bool,
+        cash: u128,
+        lots: u64,
+    ) -> Result<Record, E> {
+        let mut v = self.view().clone();
+        let h = v.active.as_mut().ok_or(E::Conflict)?;
+        if h.frozen || at < v.at || cash > h.purchase_atoms || lots > h.sell_lots {
+            return Err(E::Conflict);
+        }
+        let package = h.package.clone();
+        let sequence = v.sequence.checked_add(1).ok_or(E::Overflow)?;
+        if empty {
+            v = self.initial.clone();
+        } else {
+            h.frozen = true;
+            h.purchase_atoms -= cash;
+            h.sell_lots -= lots;
+            v.cash_free_atoms = v.cash_free_atoms.checked_add(cash).ok_or(E::Overflow)?;
+            let free = v.free_lots.get_mut(&package.change.asset).ok_or(E::Scope)?;
+            *free = free.checked_add(lots).ok_or(E::Overflow)?;
+        }
+        v.sequence = sequence;
+        v.at = at;
+        let event = Event {
+            package,
+            sequence,
+            at,
+            action: Action::ReconcilePaper,
+        };
+        let row = Record { event, after: v };
+        self.records.push(row.clone());
+        Ok(row)
     }
 }

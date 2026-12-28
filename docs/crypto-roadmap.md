@@ -1,7 +1,7 @@
 # riskrt Cryptocurrency Development Roadmap
 
-Last updated: 2026-12-26
-Development session: Part 2, Phase 10 paper hedge decisions
+Last updated: 2026-12-27
+Development session: Part 2, Phase 10 terminal paper reconciliation
 Ecosystem integration design: Revision 0.5
 
 Cross-project priorities are governed by the canonical
@@ -90,7 +90,7 @@ Status definitions:
 | 8A | Stressed collateral adequacy | Implemented |
 | 8B | Cash and collateral reservation model | Independent paper checkpoints implemented |
 | 9 | Durable multi-leg approval issuance | Paper issuance, consumption and verified claims implemented |
-| 10 | Partial-fill hedge completion and recovery | Paper hedge decisions implemented, terminal reconciliation pending |
+| 10 | Partial-fill hedge completion and recovery | Original paper legs reconciled, consumed hedge outcomes pending |
 | 11 | Realized funding and settlement accounting | Planned |
 | 12 | Options and volatility risk | Planned |
 | 13 | Portfolio scenario revaluation | Planned |
@@ -766,7 +766,7 @@ Batch 1 builds on d07f3fe6b7969a49e653984cff8488939203c543.
 [Paired fill recovery](package-consumption.md#paired-fill-recovery) tracks
 signed base exposure and gross USD notional per leg. Tests use synthetic
 Planck reports and locked Pauli journals. Managed Gates 2 and 3 remain
-spot regressions. All used reservations stay held.
+spot regressions. Fill observation alone preserves every hold.
 
 Batch 2 adds [paper exposure monitoring](package-consumption.md#paper-exposure-monitoring).
 A separate native Dirac DAY regression checks a BTC buy with ETH and SOL
@@ -781,6 +781,18 @@ Batch 3 adds [independent paper hedge decisions](package-consumption.md#paper-he
 on d969116 with Pauli 224e393. The synthetic BTC-USD BUY IOC fixture stays
 separate. Completion only spends a risk decision. The original paired hold
 remains intact. Transport and settlement require separate evidence.
+
+Batch 4 builds on riskrt 0862c4a with Pauli 224e393. See
+[terminal paper reconciliation](package-consumption.md#terminal-paper-reconciliation).
+Reconcile both original orders under the Pauli locks. Return the whole
+hold only for proven zero execution. For balanced fills return at most
+the cancelled spot principal or inventory. Preserve fee and collateral
+reserves. A residual, stale review, alert or consumed hedge blocks that
+partial return. Keep the synthetic IOC and Coinbase evidence paths separate.
+
+Coverage includes late fills, rejected cancels, duplicate reports,
+restarts and interrupted journal writes. These paired tests use a local
+paper peer. Managed Gates 2 and 3 continue to test spot recovery.
 
 Objectives:
 
@@ -1116,9 +1128,10 @@ Coordinate toolchain changes across repositories.
 
 1. Retain the accepted Gate 3 pins and local evidence.
 2. Retain independent checkpoints and rehearse recovery for paper packages.
-3. Reconcile terminal paper evidence, including cancellation races and
-   outstanding hedge uses. Require proof before any release. Keep unresolved
-   exposure and consumed attempts blocked across recovery.
+3. Bind a separately consumed hedge to independent paper transport and
+   terminal evidence. Reconcile it exactly once with the two original
+   histories. Preserve late fills and block any uncertain retry. Before
+   Phase 11, hand off the pins, evidence and remaining settlement holds.
 4. Evaluate exit rules in Dirac paper research before considering live use.
    Include executable spread, fees, funding, time limits and hedge failure.
    Keep independent risk limits and execution claims separate from signals.

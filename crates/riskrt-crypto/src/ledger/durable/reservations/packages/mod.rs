@@ -268,3 +268,76 @@ impl Issuer {
         Ok(row)
     }
 }
+
+/// Outcome of an original order only. A separately consumed hedge stays unresolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum EndKind {
+    Unused = 0,
+    Rejected = 1,
+    Filled = 2,
+    Cancelled = 3,
+    Disconnected = 4,
+}
+
+/// Trusted terminal evidence in native units. The digest binds the source history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegEnd {
+    pub kind: EndKind,
+    pub use_sequence: u64,
+    pub order_id: u64,
+    pub cancelled: u64,
+    pub at_ns: u64,
+    pub digest: [u8; 32],
+}
+
+/// Reconciled original executions. The gross figures exclude fees, P&L and settlement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TerminalReceipt {
+    pub ends: [LegEnd; 2],
+    pub exposure: PairExposure,
+    pub at_ns: u64,
+    pub gross_usd_atoms: u128,
+    pub position_lots: u64,
+    pub contracts: i64,
+    pub unresolved_hedge: Option<HedgeUse>,
+    pub balances: Record,
+}
+
+impl Issuer {
+    pub fn terminal_receipt(&self, now: u64) -> Result<Option<TerminalReceipt>> {
+        Ok(self.current(now)?.closed.clone())
+    }
+
+    /// Trusted sources only. Use the locked Planck adapter for both legs.
+    pub fn reconcile_terminal(
+        &mut self,
+        a: &Approval,
+        ends: [LegEnd; 2],
+        ns: u64,
+    ) -> Result<TerminalReceipt> {
+        let s = self.current(ns / hedge::SEC)?;
+        if s.latest(ns / hedge::SEC).is_none_or(|d| d.approval != *a) || ns < s.watch.last_ns {
+            return Err(Error::Binding);
+        }
+        if let Some(old) = &s.closed {
+            return if old.ends == ends {
+                Ok(old.clone())
+            } else {
+                Err(Error::Diverged)
+            };
+        }
+        let mut s = self.state.take().ok_or(Error::Poisoned)?;
+        let (cmd, receipt) = match s.close(ends, ns) {
+            Ok(pair) => pair,
+            Err(e) => {
+                self.state = Some(s);
+                return Err(e);
+            }
+        };
+        self.files.append_encoded(&cmd, &receipt)?;
+        let result = s.closed.clone().ok_or(Error::Diverged)?;
+        self.state = Some(s);
+        Ok(result)
+    }
+}

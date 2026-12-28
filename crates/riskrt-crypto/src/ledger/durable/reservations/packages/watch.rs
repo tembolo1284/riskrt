@@ -133,7 +133,7 @@ impl Issuer {
     ) -> Result<ExposureReview> {
         let now = now_ns / SECOND;
         let s = self.current(now)?;
-        if s.config.checkpoint.limits.is_none() || s.active()? != a {
+        if s.config.checkpoint.limits.is_none() || s.observed()? != a {
             return Err(Error::Binding);
         }
         if spot.is_empty() && linear.is_empty() {
@@ -176,7 +176,7 @@ impl State {
         mark: Option<SpotMark>,
         gap: bool,
     ) -> Result<(ExposureReview, Vec<u8>, Vec<u8>)> {
-        let a = self.active()?.clone();
+        let a = self.observed()?.clone();
         let l = self.config.checkpoint.limits.ok_or(Error::Binding)?;
         let p = &mut self.progress;
         let w = &mut self.watch;
