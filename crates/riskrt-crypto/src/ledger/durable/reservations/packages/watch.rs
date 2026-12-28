@@ -131,6 +131,17 @@ impl Issuer {
         mark: Option<SpotMark>,
         now_ns: u64,
     ) -> Result<ExposureReview> {
+        self.monitor_all(a, [spot, linear, &[]], mark, now_ns)
+    }
+    /// Pass complete, ordered histories, including the independent hedge.
+    pub fn monitor_all(
+        &mut self,
+        a: &Approval,
+        all: [&[PairFill]; 3],
+        mark: Option<SpotMark>,
+        now_ns: u64,
+    ) -> Result<ExposureReview> {
+        let [spot, linear, hedge] = all;
         let now = now_ns / SECOND;
         let s = self.current(now)?;
         if s.config.checkpoint.limits.is_none() || s.observed()? != a {
@@ -140,7 +151,7 @@ impl Issuer {
             return Err(Risk::Active.into());
         }
         if now_ns < s.watch.last_ns
-            || [spot, linear]
+            || all
                 .iter()
                 .any(|v| v.last().is_some_and(|f| f.timestamp_ns > now_ns))
         {
@@ -155,12 +166,13 @@ impl Issuer {
                 && old.sequence == s.progress.sequence
                 && self.recorded_fills(Role::Spot, now)? == spot
                 && self.recorded_fills(Role::Linear, now)? == linear
+                && s.execution.fills == hedge
             {
                 return Ok(old);
             }
             return Err(Risk::Conflict.into());
         }
-        self.sync_history(a, spot, linear, now)?;
+        self.sync_history(a, all, now, now_ns)?;
         let mut state = self.state.take().ok_or(Error::Poisoned)?;
         let (x, c, r) = state.sample(now_ns, mark, gap)?;
         self.files.append_encoded(&c, &r)?;
@@ -215,8 +227,10 @@ impl State {
         w.alerts.usd |= peak_cents.is_some_and(|v| v > l.max_usd_cents);
         w.alerts.duration |= w.longest >= l.max_duration_ns;
         w.alerts.market |= current_cents.is_none() || peak_cents.is_none();
-        w.alerts.uncertain |=
-            gap || p.pending().is_some() || self.hedge.as_ref().is_some_and(|h| h.used.is_some());
+        w.alerts.uncertain |= gap
+            || p.pending().is_some()
+            || (self.execution.receipt.is_none()
+                && self.hedge.as_ref().is_some_and(|h| h.used.is_some()));
         p.sequence = p.sequence.checked_add(1).ok_or(Risk::Overflow)?;
         p.at = ns / SECOND;
         let x = ExposureReview {

@@ -2,7 +2,7 @@ use super::{Error, Result};
 use crate::risk_scope;
 use pauli_core::{OrderKind, Side, TimeInForce, venue::ExecutionScope};
 use pauli_planck::OrderBinding;
-use riskrt_crypto::collateral::durable::packages::{Config, Request, Role};
+use riskrt_crypto::collateral::durable::packages::{Config, HedgeApproval, Request, Role};
 use sha2::{Digest, Sha256};
 use std::num::{NonZeroU16, NonZeroU64};
 
@@ -34,7 +34,7 @@ impl Route {
         }
     }
 
-    pub(super) fn bind(&self, config: Config) -> Result<Config> {
+    pub(super) fn bind(&self, config: Config, extra: Option<NonZeroU16>) -> Result<Config> {
         let id = self
             .scope
             .instance_id()
@@ -58,6 +58,13 @@ impl Route {
         for c in [self.spot, self.linear] {
             h.update(c.client.get().to_le_bytes());
             h.update(c.symbol.get().to_le_bytes());
+        }
+        if let Some(client) = extra {
+            if [self.spot.client, self.linear.client].contains(&client) {
+                return Err(Error::Route);
+            }
+            h.update(b"hedge-client-v1");
+            h.update(client.get().to_le_bytes());
         }
         Ok(config.with_adapter_pin(h.finalize().into())?)
     }
@@ -89,12 +96,26 @@ pub fn client_id(r: &Request, role: Role) -> String {
     format!("{:x}", h.finalize())
 }
 
+/// Directed to a third registered Pauli client. Independent of the login epoch.
+pub fn hedge_client_id(a: &HedgeApproval) -> String {
+    let q = &a.request;
+    let mut h = Sha256::new();
+    h.update(b"riskrt-hedge-client-v1");
+    field(&mut h, &client_id(a.parent.request(), q.role));
+    h.update(a.sequence.to_le_bytes());
+    h.update(q.signed_quantity.to_le_bytes());
+    h.update(q.limit_ticks.to_le_bytes());
+    h.update(q.expires_ns.to_le_bytes());
+    format!("{:x}", h.finalize())
+}
+
 pub(super) fn check(
     c: &Config,
     r: &Request,
     role: Role,
     b: &OrderBinding,
     channel: Channel,
+    hedge: Option<&HedgeApproval>,
 ) -> Result<()> {
     let p = &r.package;
     let x = &p.change;
@@ -128,6 +149,15 @@ pub(super) fn check(
                 .map(|s| &s.units),
         ),
     };
+    let (signed, ticks, id) = if let Some(a) = hedge {
+        let q = &a.request;
+        if a.parent.request() != r || q.role != role {
+            return Err(Error::Order);
+        }
+        (q.signed_quantity, q.limit_ticks, hedge_client_id(a))
+    } else {
+        (signed, ticks, leg.client_order_id.clone())
+    };
     let o = b.order();
     let spec = b.spec();
     let q = spec.quantity_increment();
@@ -135,7 +165,7 @@ pub(super) fn check(
     let units = units.ok_or(Error::Order)?;
     if leg.post_only
         || leg.client_order_id != client_id(r, role)
-        || o.client_order_id().as_str() != leg.client_order_id
+        || o.client_order_id().as_str() != id
         || spec.id().as_str() != name
         || spec.destination_symbol() != name
         || b.wire().symbol_id != channel.symbol.get()

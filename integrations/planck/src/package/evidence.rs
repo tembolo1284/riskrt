@@ -5,7 +5,7 @@ use pauli_planck::{
     ReportJournal,
 };
 use planck_wire::{Liquidity, VenueMessage};
-use riskrt_crypto::collateral::durable::packages::{LegRecord, Role};
+use riskrt_crypto::collateral::durable::packages::{HedgeRecord, LegRecord, Role};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
@@ -34,9 +34,24 @@ fn stamp(path: &Path) -> Result<(u64, u64, i64, i64)> {
 
 impl Evidence {
     pub fn read(d: &Desk, role: Role, row: Option<&LegRecord>) -> Result<Self> {
-        let root = d.root.join(match role {
-            Role::Spot => "spot",
-            Role::Linear => "linear",
+        Self::open(d, role, row, None)
+    }
+    pub fn hedge(d: &Desk, h: &HedgeRecord) -> Result<Self> {
+        Self::open(d, h.approval.request.role, None, Some(h))
+    }
+    fn open(
+        d: &Desk,
+        role: Role,
+        row: Option<&LegRecord>,
+        hedge: Option<&HedgeRecord>,
+    ) -> Result<Self> {
+        let root = d.root.join(if hedge.is_some() {
+            "hedge"
+        } else {
+            match role {
+                Role::Spot => "spot",
+                Role::Linear => "linear",
+            }
         });
         if !fs::symlink_metadata(&root)?.is_dir() {
             return Err(Error::Evidence);
@@ -45,7 +60,12 @@ impl Evidence {
             .map(|n| root.join(format!("{n}.journal")));
         let stamps = || paths.iter().map(|p| stamp(p)).collect::<Result<Vec<_>>>();
         let before = stamps()?;
-        let ch = d.route.channel(role);
+        let mut ch = d.route.channel(role);
+        if hedge.is_some() {
+            ch.client = d.extra.ok_or(Error::Route)?;
+        }
+        let used = hedge.and_then(|h| h.used.as_ref());
+        let seq = used.map_or_else(|| row.map_or(0, |v| v.consumption.sequence), |u| u.sequence);
         let ids = ClientIds::recover(&paths[0], d.route.scope.clone(), ch.client)?;
         let reports = ReportJournal::recover(&paths[1], &ids)?;
         let orders = OrderRegistry::recover(&paths[2], &ids, &reports)?;
@@ -65,6 +85,7 @@ impl Evidence {
             role,
             orders.get(1).ok_or(Error::Order)?,
             ch,
+            hedge.map(|h| &h.approval),
         )?;
         let book = ReconciledBook::rebuild(&orders, &reports)?;
         let order = book.get(1).ok_or(Error::Order)?;
@@ -109,6 +130,9 @@ impl Evidence {
         };
         let mut proof = Sha256::new();
         proof.update(b"riskrt-terminal-v1");
+        if hedge.is_some() {
+            proof.update(b"hedge-v1");
+        }
         proof.update([super::index(role) as u8]);
         for path in &paths[3..] {
             proof.update(Sha256::digest(fs::read(path)?))
@@ -200,7 +224,24 @@ impl Evidence {
             }
             None
         } else {
-            let used = &row.ok_or(Error::Evidence)?.consumption;
+            let (digest, start, deadline) = if let Some(h) = hedge {
+                let u = used.ok_or(Error::Evidence)?;
+                if ack.is_some_and(|a| a.timestamp < u.at_ns) {
+                    return Err(Error::Evidence);
+                }
+                (
+                    &u.attempt_id,
+                    u.at_ns / 1_000_000,
+                    h.approval.request.expires_ns / 1_000_000,
+                )
+            } else {
+                let v = &row.ok_or(Error::Evidence)?.consumption;
+                (
+                    &v.attempt_id,
+                    v.at.checked_mul(1000).ok_or(Error::Clock)?,
+                    super::deadline(v.approval())?,
+                )
+            };
             if claims.len() != 1
                 || claims.write_outcome(1) != Some(PaperWriteOutcome::WriteCompleted)
             {
@@ -210,11 +251,11 @@ impl Evidence {
             // fields needed from its already validated and locked v1 record.
             let bytes = fs::read(&paths[3])?;
             let c = read_claim::<Claim>(&bytes)?;
-            if c.digest != used.attempt_id
+            if c.digest != *digest
                 || c.plan.report_boundary != 1
-                || c.approved_ms / 1000 < used.at
+                || c.approved_ms < start
                 || c.claimed_ms > now()?
-                || c.plan.expires_ms > super::deadline(used.approval())?
+                || c.plan.expires_ms > deadline
             {
                 return Err(Error::Evidence);
             }
@@ -239,7 +280,7 @@ impl Evidence {
         }
         let closed = if !resolved {
             None
-        } else if row.is_none() && claims.is_empty() {
+        } else if seq == 0 && claims.is_empty() {
             Some((EndKind::Unused, 0))
         } else if rejection.is_some() {
             Some((EndKind::Rejected, 0))
@@ -260,7 +301,7 @@ impl Evidence {
         let end = closed.map(|(kind, at_ns)| LegEnd {
             kind,
             at_ns,
-            use_sequence: row.map_or(0, |v| v.consumption.sequence),
+            use_sequence: seq,
             order_id: ack.map_or(0, |a| a.order_id),
             cancelled: order.cancelled_lots(),
             digest: proof.finalize().into(),

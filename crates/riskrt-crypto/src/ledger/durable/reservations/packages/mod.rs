@@ -2,6 +2,9 @@
 //! Use one reconciled opening per history and a trusted clock in Unix seconds.
 mod activity;
 mod consume;
+mod execution;
+mod execution_wire;
+pub use execution::{HedgeAck, HedgeHistory, HedgeReceipt};
 mod fill_wire;
 mod fills;
 mod hedge;
@@ -269,7 +272,7 @@ impl Issuer {
     }
 }
 
-/// Outcome of an original order only. A separately consumed hedge stays unresolved.
+/// Terminal evidence is scoped to one order and its durable use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum EndKind {

@@ -1,8 +1,10 @@
 //! One managed paper pair. No network calls or automatic resubmission.
 mod binding;
 mod evidence;
-pub use binding::{Channel, Route, client_id};
+mod execution;
+pub use binding::{Channel, Route, client_id, hedge_client_id};
 use evidence::Evidence;
+use execution::{Locked, nanos};
 use pauli_planck::{PaperPlan, PlanckError};
 use riskrt_crypto::collateral::{
     Record,
@@ -60,15 +62,36 @@ pub struct Desk {
     route: Route,
     request: Request,
     root: PathBuf,
+    extra: Option<std::num::NonZeroU16>,
 }
 
 impl Desk {
     pub fn new(c: Config, route: Route, request: Request, root: &Path) -> Result<Self> {
+        Self::open(c, route, request, root, None)
+    }
+    /// New histories only. Allocate an independent Pauli client for the hedge.
+    pub fn new_with_hedge(
+        c: Config,
+        route: Route,
+        request: Request,
+        root: &Path,
+        client: std::num::NonZeroU16,
+    ) -> Result<Self> {
+        Self::open(c, route, request, root, Some(client))
+    }
+    fn open(
+        c: Config,
+        route: Route,
+        request: Request,
+        root: &Path,
+        extra: Option<std::num::NonZeroU16>,
+    ) -> Result<Self> {
         if !std::fs::symlink_metadata(root)?.is_dir() {
             return Err(Error::Route);
         }
         Ok(Self {
-            config: route.bind(c)?,
+            config: route.bind(c, extra)?,
+            extra,
             route,
             request,
             root: root.canonicalize()?,
@@ -143,7 +166,7 @@ impl Book<'_> {
         Ok(self.issuer.snapshot(now()? / 1000)?)
     }
 
-    fn check(&self) -> Result<[Evidence; 2]> {
+    fn check(&self) -> Result<Locked> {
         if self
             .issuer
             .snapshot(now()? / 1000)?
@@ -169,15 +192,15 @@ impl Book<'_> {
                 }
             }
         }
-        Ok(locks)
+        self.lock_hedge(locks, at)
     }
 
     /// Close the two original orders under both Pauli locks. Never sends or posts.
     pub fn reconcile_terminal(&mut self, a: &Approval) -> Result<TerminalReceipt> {
         let (locks, ns) = self.complete_inputs()?;
         let ends = [
-            locks[0].end.ok_or(Error::Unresolved)?,
-            locks[1].end.ok_or(Error::Unresolved)?,
+            locks.pair[0].end.ok_or(Error::Unresolved)?,
+            locks.pair[1].end.ok_or(Error::Unresolved)?,
         ];
         Ok(self.issuer.reconcile_terminal(a, ends, ns)?)
     }
@@ -186,25 +209,28 @@ impl Book<'_> {
         Ok(self.issuer.terminal_receipt(now()? / 1000)?)
     }
 
-    fn hedge_inputs(&self) -> Result<([Evidence; 2], u64)> {
+    fn hedge_inputs(&self) -> Result<(Locked, u64)> {
         let pair = self.complete_inputs()?;
-        if pair.0.iter().any(|e| e.blocked) {
+        if pair.0.pair.iter().any(|e| e.blocked) {
             return Err(Error::Evidence);
         }
         Ok(pair)
     }
 
-    fn complete_inputs(&self) -> Result<([Evidence; 2], u64)> {
+    fn complete_inputs(&self) -> Result<(Locked, u64)> {
         let locks = self.check()?;
-        let ns: u64 = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| Error::Clock)?
-            .as_nanos()
-            .try_into()
-            .map_err(|_| Error::Clock)?;
+        let ns = nanos()?;
         for role in [Role::Spot, Role::Linear] {
-            if self.issuer.recorded_fills(role, ns / 1_000_000_000)? != locks[index(role)].fills {
+            if self.issuer.recorded_fills(role, ns / 1_000_000_000)?
+                != locks.pair[index(role)].fills
+            {
                 return Err(Error::Evidence);
+            }
+        }
+        if let Some(h) = &locks.hedge {
+            let known = self.issuer.hedge_history(ns / 1_000_000_000)?;
+            if known.fills != h.fills || known.ack.is_some() != h.reference.is_some() {
+                return Err(Error::Unresolved);
             }
         }
         Ok((locks, ns))
@@ -221,6 +247,9 @@ impl Book<'_> {
         q: &HedgeRequest,
         attempt: &str,
     ) -> Result<HedgeUse> {
+        if self.desk.extra.is_some() {
+            return Err(Error::Route);
+        }
         let (_locks, ns) = self.hedge_inputs()?;
         Ok(self.issuer.consume_hedge(h, q, attempt, ns)?)
     }
@@ -232,15 +261,17 @@ impl Book<'_> {
     /// Poll pinned post-fill limits under both Pauli journal locks.
     pub fn monitor(&mut self, a: &Approval, mark: Option<SpotMark>) -> Result<ExposureReview> {
         let locks = self.check()?;
-        let ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| Error::Clock)?
-            .as_nanos()
-            .try_into()
-            .map_err(|_| Error::Clock)?;
-        Ok(self
-            .issuer
-            .monitor(a, &locks[0].fills, &locks[1].fills, mark, ns)?)
+        let ns = nanos()?;
+        Ok(self.issuer.monitor_all(
+            a,
+            [
+                &locks.pair[0].fills,
+                &locks.pair[1].fills,
+                locks.hedge.as_ref().map_or(&[], |e| e.fills.as_slice()),
+            ],
+            mark,
+            ns,
+        )?)
     }
 
     /// Last durable observation only. Poll monitor again for a fresh reading.
@@ -251,9 +282,12 @@ impl Book<'_> {
     /// Compare both locked histories and record new paper evidence only.
     pub fn sync_fills(&mut self, a: &Approval) -> Result<PairExposure> {
         let locks = self.check()?;
-        Ok(self
-            .issuer
-            .reconcile_fills(a, &locks[0].fills, &locks[1].fills, now()? / 1000)?)
+        Ok(self.issuer.reconcile_fills(
+            a,
+            &locks.pair[0].fills,
+            &locks.pair[1].fills,
+            now()? / 1000,
+        )?)
     }
 
     pub fn issue(&mut self) -> Result<Decision> {
@@ -271,10 +305,10 @@ impl Book<'_> {
     /// lost, inspect and reconcile. There is deliberately no way to reprint it.
     pub fn consume(&mut self, a: &Approval, role: Role, lifetime_ms: u64) -> Result<PaperPlan> {
         let locks = self.check()?;
-        if locks.iter().any(|e| e.blocked || !e.fills.is_empty()) {
+        if locks.pair.iter().any(|e| e.blocked || !e.fills.is_empty()) {
             return Err(Error::Evidence);
         }
-        let e = &locks[index(role)];
+        let e = &locks.pair[index(role)];
         let plan = PaperPlan::prepare(&e.orders, &e.reports, 1, lifetime_ms)?;
         let end = deadline(a)?;
         let at = now()?;
@@ -293,7 +327,7 @@ impl Book<'_> {
     /// Revalidate both histories even for exact duplicate delivery.
     pub fn record(&mut self, role: Role) -> Result<Acceptance> {
         let locks = self.check()?;
-        let reference = locks[index(role)]
+        let reference = locks.pair[index(role)]
             .reference
             .as_deref()
             .ok_or(Error::Unresolved)?;

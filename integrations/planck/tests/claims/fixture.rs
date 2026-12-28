@@ -10,6 +10,7 @@ use riskrt_crypto::{Asset, LinearInstrumentId};
 use std::num::{NonZeroU16, NonZeroU64};
 
 pub struct Lab {
+    pub hedge: Option<Role>,
     pub risk: common::Lab,
     pub source: common::Temp,
     pub cfg: Config,
@@ -23,6 +24,7 @@ impl Lab {
         let now = riskrt_planck::gate::unix_millis().unwrap() / 1000;
         let (cfg, r, route) = Self::inputs(risk.cp.clone(), now);
         let lab = Self {
+            hedge: None,
             risk,
             source: common::Temp::new(),
             cfg,
@@ -115,6 +117,9 @@ impl Lab {
         .unwrap()
     }
     pub fn dir(&self, role: Role) -> PathBuf {
+        if self.hedge == Some(role) {
+            return self.source.0.join("hedge");
+        }
         self.source
             .0
             .join(if role == Spot { "spot" } else { "linear" })
@@ -133,7 +138,7 @@ impl Lab {
         .unwrap()
     }
 
-    fn register(&self, role: Role) {
+    pub fn register(&self, role: Role) {
         let dir = self.dir(role);
         fs::create_dir(&dir).unwrap();
         let scope = &self.route.scope;

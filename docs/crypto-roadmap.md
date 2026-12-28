@@ -1,7 +1,7 @@
 # riskrt Cryptocurrency Development Roadmap
 
-Last updated: 2026-12-27
-Development session: Part 2, Phase 10 terminal paper reconciliation
+Last updated: 2026-12-28
+Development session: Part 2, Phase 10 independent paper hedge reconciliation
 Ecosystem integration design: Revision 0.5
 
 Cross-project priorities are governed by the canonical
@@ -562,7 +562,10 @@ continuation evidence.
 
 ### Gate 4: Distributed acceptance and logging
 
-Status: Planned after Gate 3.
+Open in Faraday. At 7ff7d96 the native Gate 4D package rehearses BTC
+paper recovery and a separate Maxwell fixture locally. Remote identity,
+single-writer fencing and distributed acceptance remain open. Keep the
+wire v4 epoch guard. The managed spot tests do not cover a paired hedge.
 
 Participating repositories include Maxwell, Ferrumlog,
 Faraday and Planck packaging.
@@ -816,6 +819,40 @@ Hedge completion uses current portfolio evidence
 and fresh authorization.
 
 Replayed reports must not duplicate accounting.
+
+#### Batch 5 independent paper hedge execution and handoff
+
+Base 336df8d includes terminal reconciliation and read-only desk exposure.
+Use Rust 1.97.0 and the Pauli e17b698 adapter. Keep the five full commit
+IDs in the run pins, the report manifests and the external sequence floor.
+The two-client instructions in package-consumption.md still apply to
+existing histories. Never attach a new plan to an earlier risk-only spend.
+
+1. Start a fresh Desk::new_with_hedge with monitored limits, slippage
+   and a third dedicated client. Keep the original scope and login epoch.
+   Use Book::monitor and approve_hedge on a never-used opposite leg.
+2. Register one DAY limit through Pauli under the hedge directory using
+   hedge_client_id, the approved signed quantity, limit and target symbol.
+   Book::prepare_hedge checks all three histories and spends the decision
+   before returning one unapproved plan. Only Pauli owns transport.
+   Lost replies require investigation. Never prepare or send again.
+3. Record a verified acceptance via Book::record_hedge. Monitor all
+   fills, including late reports. A rejected order needs its completed
+   claim and venue rejection. A missing reply cannot close a hedge.
+4. Use reconcile_terminal for the originals. That receipt stays immutable.
+   Use reconcile_hedge for the combined result, then read hedge_history.
+   Recovery checks all three locked histories and the R10X journal events.
+   Keep the new reader and the external floor after the first such event.
+5. The only cash adjustment in the gross figures is actual spot notional.
+   A flat package still retains the frozen hold. No fees, funding, wallet
+   posting, collateral release or live authority follow from this result.
+
+    cargo test --offline --locked --manifest-path integrations/planck/Cargo.toml --test package_hedges
+
+These loopback tests use real Pauli claims and a synthetic wire peer.
+Retain separate evidence for managed spot Gates 2 and 3. Before settlement
+reconcile account and instrument mappings, open and uncertain commitments,
+independent marks and posting identities against the portfolio ledger.
 
 ### Phase 11: Realized funding and settlement
 
@@ -1128,10 +1165,9 @@ Coordinate toolchain changes across repositories.
 
 1. Retain the accepted Gate 3 pins and local evidence.
 2. Retain independent checkpoints and rehearse recovery for paper packages.
-3. Bind a separately consumed hedge to independent paper transport and
-   terminal evidence. Reconcile it exactly once with the two original
-   histories. Preserve late fills and block any uncertain retry. Before
-   Phase 11, hand off the pins, evidence and remaining settlement holds.
+3. Verify the independent hedge paper suite, archive the handoff evidence
+   and document all remaining holds before Phase 11. Keep the desk view
+   read-only and establish a reconciled portfolio input for risk decisions.
 4. Evaluate exit rules in Dirac paper research before considering live use.
    Include executable spread, fees, funding, time limits and hedge failure.
    Keep independent risk limits and execution claims separate from signals.
