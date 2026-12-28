@@ -305,3 +305,6 @@ pub fn inspect_paper(path: impl AsRef<Path>) -> Result<PaperStatus> {
 
     state.status(journal.last_sequence())
 }
+
+#[cfg(unix)]
+pub mod portfolio;

@@ -338,3 +338,12 @@ impl Book<'_> {
             .record_paper_acceptance(used, reference, now()? / 1000)?)
     }
 }
+
+impl Book<'_> {
+    /// Preserve the separate package history, including any frozen collateral.
+    pub fn paired_risk(&self) -> Result<riskrt_crypto::ledger::durable::paper::portfolio::Paired> {
+        use riskrt_crypto::ledger::durable::paper::portfolio::Paired;
+        let (_locks, ns) = self.complete_inputs()?;
+        Ok(Paired::read(&self.issuer, ns / 1_000_000_000)?)
+    }
+}

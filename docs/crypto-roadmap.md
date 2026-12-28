@@ -1,7 +1,7 @@
 # riskrt Cryptocurrency Development Roadmap
 
 Last updated: 2026-12-28
-Development session: Part 2, Phase 10 independent paper hedge reconciliation
+Development session: Part 3, Phase 11 portfolio snapshots
 Ecosystem integration design: Revision 0.5
 
 Cross-project priorities are governed by the canonical
@@ -91,7 +91,7 @@ Status definitions:
 | 8B | Cash and collateral reservation model | Independent paper checkpoints implemented |
 | 9 | Durable multi-leg approval issuance | Paper issuance, consumption and verified claims implemented |
 | 10 | Partial-fill hedge completion and recovery | Validated for paper hedge replay. Managed paired execution remains open. |
-| 11 | Realized funding and settlement accounting | Planned |
+| 11 | Realized funding and settlement accounting | Paper diagnostics implemented. Postings planned. |
 | 12 | Options and volatility risk | Planned |
 | 13 | Portfolio scenario revaluation | Planned |
 | 14 | Continuous real-time crypto risk streaming | Planned |
@@ -860,6 +860,11 @@ independent marks and posting identities against the portfolio ledger.
 
 ### Phase 11: Realized funding and settlement
 
+#### Batch 1, independent portfolio review
+
+See [portfolio impact](portfolio-impact.md) for inputs and regression coverage.
+Gate 4 remains open. The remaining settlement objectives follow.
+
 Priority: High.
 
 Objectives:
@@ -1169,7 +1174,7 @@ Coordinate toolchain changes across repositories.
 
 1. Retain the accepted Gate 3 pins and local evidence.
 2. Retain independent checkpoints and rehearse recovery for paper packages.
-3. Build a reconciled portfolio snapshot for Phase 11. Bind account,
+3. Extend the Phase 11 paper snapshot to verified external sources. Bind account,
    positions, cash, holds, working orders, uncertain submissions and fresh
    marks to one version. Refuse incomplete inputs. Keep the desk view read-only.
 4. Evaluate exit rules in Dirac paper research before considering live use.

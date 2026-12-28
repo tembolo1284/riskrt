@@ -130,3 +130,6 @@ impl From<Reject> for PaperError {
         Self::Risk(error)
     }
 }
+
+#[cfg(unix)]
+pub use store::portfolio;

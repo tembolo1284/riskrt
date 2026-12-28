@@ -205,6 +205,9 @@ fn hedge_third_client_replay_both_directions_and_torn_writes() {
         let mut b = d.recover(l.primary(), x.sequence).unwrap();
         assert_eq!(b.terminal_receipt().unwrap(), Some(pair));
         assert_eq!(b.hedge_history().unwrap().receipt, Some(x.clone()));
+        let risk = b.paired_risk().unwrap();
+        assert_eq!(risk.net, 0);
+        assert!(!risk.hedge_unresolved && risk.balances.active.unwrap().frozen);
         assert_eq!(b.reconcile_hedge().unwrap(), x);
         assert!(b.release_unsent(&a, "closed").is_err());
         assert!(b.prepare_hedge(&h, q, 1000).is_err());
@@ -327,6 +330,7 @@ fn hedge_late_partial_cancel_revalidates_all_three_histories() {
         (600_000, 400_000, 660 * USD)
     );
     assert_eq!(x.net_base_atoms, -4_000_000_000_000_000);
+    assert_eq!(b.paired_risk().unwrap().net, x.net_base_atoms);
     assert_eq!(
         b.monitor(&a, Some(quote())).unwrap().net_base_atoms,
         x.net_base_atoms

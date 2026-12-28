@@ -104,3 +104,6 @@ impl From<PlanckError> for DiracError {
         Self::Planck(error)
     }
 }
+
+#[cfg(unix)]
+pub mod impact;
