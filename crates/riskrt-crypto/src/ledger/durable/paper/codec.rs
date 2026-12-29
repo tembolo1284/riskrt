@@ -67,6 +67,9 @@ impl Writer {
             Asset::Btc => 1,
             Asset::Eth => 2,
             Asset::Sol => 3,
+            Asset::Ada => 4,
+            Asset::Xrp => 5,
+            Asset::Link => 6,
         });
     }
 
@@ -78,7 +81,7 @@ impl Writer {
     }
 
     fn count(&mut self, count: usize) -> Result<()> {
-        if !(1..=3).contains(&count) {
+        if !(1..=Asset::ALL.len()).contains(&count) {
             return Err(Error::InvalidEncoding);
         }
 
@@ -228,7 +231,7 @@ impl<'a> Reader<'a> {
     fn count(&mut self) -> Result<u8> {
         let count = self.u8()?;
 
-        if !(1..=3).contains(&count) {
+        if !(1..=Asset::ALL.len()).contains(&usize::from(count)) {
             return Err(Error::InvalidEncoding);
         }
 
@@ -242,6 +245,12 @@ impl<'a> Reader<'a> {
             2 => Ok(Asset::Eth),
 
             3 => Ok(Asset::Sol),
+
+            4 => Ok(Asset::Ada),
+
+            5 => Ok(Asset::Xrp),
+
+            6 => Ok(Asset::Link),
 
             _ => Err(Error::InvalidEncoding),
         }
@@ -509,6 +518,32 @@ pub(super) fn decode(payload: &[u8]) -> Result<PaperEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_asset_keeps_its_tag() {
+        for (asset, tag) in Asset::ALL.into_iter().zip(1_u8..) {
+            let mut writer = Writer(Vec::new());
+            writer.asset(asset);
+            assert_eq!(writer.0, [tag]);
+            let mut reader = Reader { remaining: &[tag] };
+            assert_eq!(reader.asset().unwrap(), asset);
+        }
+        for tag in [0, 7, 255] {
+            let mut reader = Reader { remaining: &[tag] };
+            assert!(matches!(reader.asset(), Err(Error::InvalidEncoding)));
+        }
+    }
+
+    #[test]
+    fn one_record_may_name_every_asset_and_no_more() {
+        let mut writer = Writer(Vec::new());
+        assert!(writer.count(Asset::ALL.len()).is_ok());
+        assert!(writer.count(Asset::ALL.len() + 1).is_err());
+        assert!(writer.count(0).is_err());
+        let mut reader = Reader { remaining: &[6, 7] };
+        assert_eq!(reader.count().unwrap(), 6);
+        assert!(reader.count().is_err());
+    }
 
     #[test]
     fn halt_event_round_trip() {

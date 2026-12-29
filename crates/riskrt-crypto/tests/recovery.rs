@@ -290,6 +290,41 @@ fn codec_round_trips_all_lifecycle_events() {
 }
 
 #[test]
+fn codec_round_trips_a_policy_and_snapshot_naming_every_asset() {
+    let (mut policy, mut snapshot, mut order) = fixture();
+
+    let limits = policy.products[&Asset::Btc];
+
+    let state = snapshot.assets[&Asset::Btc];
+
+    for asset in Asset::ALL {
+        policy.products.insert(asset, limits);
+
+        snapshot.assets.insert(asset, state);
+    }
+
+    assert_eq!(policy.products.len(), 6);
+
+    for (index, asset) in Asset::ALL.into_iter().enumerate() {
+        order.asset = asset;
+
+        let record = RiskRecord {
+            sequence: index as u64 + 1,
+
+            event: reserve_event(&policy, &snapshot, &order, 1, NOW),
+        };
+
+        let encoded = encode_record(&record).unwrap();
+
+        let decoded = decode_record(&encoded).unwrap();
+
+        assert_eq!(decoded, record);
+
+        assert_eq!(encode_record(&decoded).unwrap(), encoded);
+    }
+}
+
+#[test]
 fn codec_rejects_trailing_and_truncated_bytes() {
     let record = RiskRecord {
         sequence: 1,

@@ -93,6 +93,9 @@ impl Encoder {
             Asset::Btc => 1,
             Asset::Eth => 2,
             Asset::Sol => 3,
+            Asset::Ada => 4,
+            Asset::Xrp => 5,
+            Asset::Link => 6,
         });
     }
 
@@ -128,7 +131,7 @@ impl Encoder {
 
         self.u128(value.max_gross_position_cents);
 
-        if value.products.len() > 3 {
+        if value.products.len() > Asset::ALL.len() {
             return Err(CodecError::InvalidLength);
         }
 
@@ -160,7 +163,7 @@ impl Encoder {
 
         self.u128(value.available_usd_cents);
 
-        if value.assets.len() > 3 {
+        if value.assets.len() > Asset::ALL.len() {
             return Err(CodecError::InvalidLength);
         }
 
@@ -324,6 +327,12 @@ impl<'a> Decoder<'a> {
 
             3 => Ok(Asset::Sol),
 
+            4 => Ok(Asset::Ada),
+
+            5 => Ok(Asset::Xrp),
+
+            6 => Ok(Asset::Link),
+
             _ => Err(CodecError::InvalidTag),
         }
     }
@@ -367,7 +376,7 @@ impl<'a> Decoder<'a> {
 
         let count = self.u8()?;
 
-        if count > 3 {
+        if usize::from(count) > Asset::ALL.len() {
             return Err(CodecError::InvalidLength);
         }
 
@@ -423,7 +432,7 @@ impl<'a> Decoder<'a> {
 
         let count = self.u8()?;
 
-        if count > 3 {
+        if usize::from(count) > Asset::ALL.len() {
             return Err(CodecError::InvalidLength);
         }
 
@@ -720,4 +729,22 @@ pub fn decode_record(bytes: &[u8]) -> Result<RiskRecord, CodecError> {
     }
 
     Ok(RiskRecord { sequence, event })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_asset_keeps_its_tag() {
+        for (asset, tag) in Asset::ALL.into_iter().zip(1_u8..) {
+            let mut encoder = Encoder::new();
+            encoder.asset(asset);
+            assert_eq!(encoder.0, [tag]);
+            assert_eq!(Decoder::new(&[tag]).asset(), Ok(asset));
+        }
+        for tag in [0, 7, 255] {
+            assert_eq!(Decoder::new(&[tag]).asset(), Err(CodecError::InvalidTag));
+        }
+    }
 }

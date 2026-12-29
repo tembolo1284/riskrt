@@ -66,6 +66,9 @@ impl Encoder {
             Asset::Btc => 1,
             Asset::Eth => 2,
             Asset::Sol => 3,
+            Asset::Ada => 4,
+            Asset::Xrp => 5,
+            Asset::Link => 6,
         });
     }
 
@@ -123,7 +126,7 @@ impl Encoder {
         self.u64(capacity);
 
         if value.products.is_empty()
-            || value.products.len() > 3
+            || value.products.len() > Asset::ALL.len()
             || value.products.len() != value.balances.len()
         {
             return Err(Error::InvalidEncoding);
@@ -261,6 +264,9 @@ impl<'a> Decoder<'a> {
             1 => Ok(Asset::Btc),
             2 => Ok(Asset::Eth),
             3 => Ok(Asset::Sol),
+            4 => Ok(Asset::Ada),
+            5 => Ok(Asset::Xrp),
+            6 => Ok(Asset::Link),
             _ => Err(Error::InvalidEncoding),
         }
     }
@@ -325,7 +331,7 @@ impl<'a> Decoder<'a> {
 
         let count = self.u8()?;
 
-        if count == 0 || count > 3 {
+        if count == 0 || usize::from(count) > Asset::ALL.len() {
             return Err(Error::InvalidEncoding);
         }
 
@@ -478,6 +484,22 @@ pub(super) fn decode_record(bytes: &[u8]) -> Result<LedgerRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_asset_keeps_its_tag() {
+        for (asset, tag) in Asset::ALL.into_iter().zip(1_u8..) {
+            let mut encoder = Encoder { bytes: Vec::new() };
+            encoder.asset(asset);
+            assert_eq!(encoder.bytes, [tag]);
+            assert_eq!(Decoder::new(&[tag]).asset().unwrap(), asset);
+        }
+        for tag in [0, 7, 255] {
+            assert!(matches!(
+                Decoder::new(&[tag]).asset(),
+                Err(Error::InvalidEncoding)
+            ));
+        }
+    }
 
     #[test]
     fn halt_record_round_trip() {

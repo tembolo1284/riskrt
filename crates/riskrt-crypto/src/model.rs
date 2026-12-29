@@ -6,14 +6,31 @@ pub enum Asset {
     Btc,
     Eth,
     Sol,
+    Ada,
+    Xrp,
+    Link,
 }
 
 impl Asset {
+    /// Every asset, in tag order. A policy, snapshot or journal names
+    /// each asset at most once, so this is also the most entries one holds.
+    pub const ALL: [Self; 6] = [
+        Self::Btc,
+        Self::Eth,
+        Self::Sol,
+        Self::Ada,
+        Self::Xrp,
+        Self::Link,
+    ];
+
     pub const fn product(self) -> &'static str {
         match self {
             Self::Btc => "BTC-USD",
             Self::Eth => "ETH-USD",
             Self::Sol => "SOL-USD",
+            Self::Ada => "ADA-USD",
+            Self::Xrp => "XRP-USD",
+            Self::Link => "LINK-USD",
         }
     }
 }

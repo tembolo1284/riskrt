@@ -21,6 +21,22 @@ pub(super) fn asset(a: Asset) -> u8 {
         Asset::Btc => 1,
         Asset::Eth => 2,
         Asset::Sol => 3,
+        Asset::Ada => 4,
+        Asset::Xrp => 5,
+        Asset::Link => 6,
+    }
+}
+
+/// The asset a tag names, the inverse of `asset`.
+pub(super) fn asset_of(tag: u8) -> Option<Asset> {
+    match tag {
+        1 => Some(Asset::Btc),
+        2 => Some(Asset::Eth),
+        3 => Some(Asset::Sol),
+        4 => Some(Asset::Ada),
+        5 => Some(Asset::Xrp),
+        6 => Some(Asset::Link),
+        _ => None,
     }
 }
 
@@ -69,12 +85,7 @@ pub(super) fn decode(mut r: &[u8], o: &Opening) -> Result<Event> {
     let sequence = u64::from_le_bytes(take(&mut r)?);
     let at = u64::from_le_bytes(take(&mut r)?);
     let id = string(&mut r)?;
-    let asset = match take::<1>(&mut r)?[0] {
-        1 => Asset::Btc,
-        2 => Asset::Eth,
-        3 => Asset::Sol,
-        _ => return Err(Error::InvalidRecord),
-    };
+    let asset = asset_of(take::<1>(&mut r)?[0]).ok_or(Error::InvalidRecord)?;
     let change = BasisChange {
         asset,
         instrument_id: LinearInstrumentId::new(&o.scope.venue, string(&mut r)?),
@@ -163,4 +174,20 @@ pub(super) fn balances(b: &mut Vec<u8>, v: &View) {
         s.initial_shortfall_cents,
         s.maintenance_shortfall_cents
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_asset_keeps_its_tag() {
+        for (value, tag) in Asset::ALL.into_iter().zip(1_u8..) {
+            assert_eq!(asset(value), tag);
+            assert_eq!(asset_of(tag), Some(value));
+        }
+        for tag in [0, 7, 255] {
+            assert_eq!(asset_of(tag), None);
+        }
+    }
 }

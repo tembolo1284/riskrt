@@ -31,7 +31,8 @@ use super::{envelope, shown};
 
 pub const POLICY_SCHEMA: &str = "riskrt.desk-exposure-policy.v1";
 
-/// Every asset riskrt-crypto models.
+/// The assets the desk summary covers. riskrt-crypto also models ADA, XRP
+/// and LINK. The summary does not value them yet.
 pub(crate) const MODELLED: [Asset; 3] = [Asset::Btc, Asset::Eth, Asset::Sol];
 
 const MAX_AGE_LIMIT_SECONDS: u64 = 3_600;
@@ -139,5 +140,8 @@ pub(crate) fn base(asset: Asset) -> &'static str {
         Asset::Btc => "BTC",
         Asset::Eth => "ETH",
         Asset::Sol => "SOL",
+        Asset::Ada => "ADA",
+        Asset::Xrp => "XRP",
+        Asset::Link => "LINK",
     }
 }

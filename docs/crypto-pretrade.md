@@ -14,8 +14,14 @@ Supported product identifiers are:
 - BTC-USD
 - ETH-USD
 - SOL-USD
+- ADA-USD
+- XRP-USD
+- LINK-USD
 
 Each product must be explicitly enabled by the risk policy.
+
+The Pauli and Planck adapters and the desk exposure summary
+still admit only the first three.
 
 Futures, perpetual swaps, options and multi-leg basis
 transactions are not yet supported.

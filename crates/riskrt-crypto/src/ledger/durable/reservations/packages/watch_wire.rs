@@ -1,8 +1,7 @@
-use super::super::codec::{asset, put, take};
+use super::super::codec::{asset, asset_of, put, take};
 use super::{
     Approval, Error, ExposureLimits, ExposureReview, Progress, Result, SpotMark, activity,
 };
-use crate::Asset;
 
 pub(super) const TAG: &[u8; 4] = b"R10M";
 
@@ -54,10 +53,7 @@ pub(super) fn decode(c: &[u8]) -> Result<(u64, Option<SpotMark>, bool)> {
     };
     let id = match take(&mut s)? {
         [0] => None,
-        [1] => Some(Asset::Btc),
-        [2] => Some(Asset::Eth),
-        [3] => Some(Asset::Sol),
-        _ => return Err(Error::InvalidRecord),
+        [tag] => Some(asset_of(tag).ok_or(Error::InvalidRecord)?),
     };
     let mark = if let Some(asset) = id {
         Some(SpotMark {
@@ -69,4 +65,31 @@ pub(super) fn decode(c: &[u8]) -> Result<(u64, Option<SpotMark>, bool)> {
         None
     };
     Ok((ns, mark, gap))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Asset;
+
+    /// A watch command up to its mark: time, no gap, asset tag, ticks, time.
+    fn command(tag: u8) -> Vec<u8> {
+        let mut c = TAG.to_vec();
+        put!(c, 7_u64);
+        c.extend([0, tag]);
+        put!(c, 11_u64, 13_u64);
+        c
+    }
+
+    #[test]
+    fn a_mark_names_any_asset_by_its_tag() {
+        for (asset, tag) in Asset::ALL.into_iter().zip(1_u8..) {
+            let (ns, mark, gap) = decode(&command(tag)).unwrap();
+            let mark = mark.unwrap();
+            assert_eq!((ns, gap), (7, false));
+            assert_eq!((mark.asset, mark.ticks, mark.at_ns), (asset, 11, 13));
+        }
+        assert!(matches!(decode(&command(7)), Err(Error::InvalidRecord)));
+        assert!(matches!(decode(&command(0)), Ok((7, None, false))));
+    }
 }
