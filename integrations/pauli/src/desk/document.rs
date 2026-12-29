@@ -5,6 +5,10 @@
 //! whole basis points, rounded up. Quantities and prices are the
 //! exact values Pauli recorded, written without trailing zeros.
 //!
+//! `units` gives the decimals of a lot and of a price tick. A
+//! line whose product is measured in a finer tick says so with
+//! its own `price_scale`. Every other line leaves it out.
+//!
 //! A file is accepted only when every number in it can be
 //! derived again from the quantities, marks and limits it
 //! records.
@@ -13,9 +17,9 @@ use serde::{Deserialize, Serialize};
 
 use super::decimal::{Decimal, cents};
 
-use super::exposure::{self, UNITS};
+use riskrt_crypto::Asset;
 
-use super::policy::MODELLED;
+use super::exposure::{self, UNITS};
 
 use super::{DeskError, Environment, Refusal, envelope, is_currency, is_hash, is_label, shown};
 
@@ -132,6 +136,11 @@ pub enum AssetLine {
 
         /// The ask rounded up to ticks.
         mark_ticks: u64,
+
+        /// Decimals of this line's tick, when the product is
+        /// measured in a finer tick than `units.price_scale`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        price_scale: Option<u8>,
 
         /// The older of the balances and this product's mark.
         as_of_ms: u64,
@@ -398,7 +407,7 @@ impl Exposure {
         let mut previous = None;
 
         for line in &self.assets {
-            let asset = MODELLED
+            let asset = Asset::ALL
                 .into_iter()
                 .find(|asset| asset.product() == line.product())
                 .ok_or("unknown product")?;

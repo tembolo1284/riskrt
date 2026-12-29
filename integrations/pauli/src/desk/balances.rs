@@ -87,7 +87,14 @@ pub(crate) struct Balances {
 
     /// Currencies of wallets Pauli could not read.
     pub(crate) unreadable: Vec<String>,
+
+    /// The unreadable wallets the venue reports as not ready to
+    /// trade, which is Pauli's reason `account is not ready`.
+    pub(crate) not_ready: Vec<String>,
 }
+
+/// Pauli's reason for a wallet the venue reports as not ready.
+const NOT_READY: &str = "account is not ready";
 
 pub(crate) fn parse(bytes: &[u8]) -> Result<Balances, String> {
     let opened = envelope::open(bytes, SCHEMA)?;
@@ -137,6 +144,8 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Balances, String> {
 
     let mut unreadable = Vec::with_capacity(body.unreadable_accounts.len());
 
+    let mut not_ready = Vec::new();
+
     for entry in &body.unreadable_accounts {
         if !is_currency(&entry.currency)
             || !is_hash(&entry.account_hash)
@@ -153,6 +162,10 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Balances, String> {
             }
 
             _ => return Err("invalid unreadable wallet entry".to_owned()),
+        }
+
+        if entry.reason == NOT_READY {
+            not_ready.push(entry.currency.clone());
         }
 
         unreadable.push(entry.currency.clone());
@@ -172,6 +185,8 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Balances, String> {
         holdings,
 
         unreadable,
+
+        not_ready,
     })
 }
 

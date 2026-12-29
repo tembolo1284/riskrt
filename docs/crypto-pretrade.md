@@ -20,8 +20,8 @@ Supported product identifiers are:
 
 Each product must be explicitly enabled by the risk policy.
 
-The Pauli and Planck adapters and the desk exposure summary
-still admit only the first three.
+The Pauli and Planck adapters still admit only the first
+three. The desk exposure summary values all six.
 
 Futures, perpetual swaps, options and multi-leg basis
 transactions are not yet supported.

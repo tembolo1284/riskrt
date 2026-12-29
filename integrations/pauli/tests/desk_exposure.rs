@@ -111,16 +111,33 @@ impl Case {
     }
 
     fn add_unreadable(&mut self, currency: &str) {
+        self.add_unreadable_for(currency, "account is not ready");
+    }
+
+    fn add_unreadable_for(&mut self, currency: &str, reason: &str) {
         self.balances["unreadable_accounts"]
             .as_array_mut()
             .unwrap()
             .push(json!({
                 "account_hash": HASH,
                 "currency": currency,
-                "reason": "account is not ready",
+                "reason": reason,
             }));
 
         self.count_one_more();
+    }
+
+    /// Add a mark read at the same moments as the fixture's last one.
+    fn add_mark(&mut self, product: &str, bid: &str, ask: &str) {
+        let marks = self.marks["marks"].as_array_mut().unwrap();
+
+        let mut mark = marks.last().unwrap().clone();
+
+        mark["product"] = json!(product);
+        mark["bid"] = json!(bid);
+        mark["ask"] = json!(ask);
+
+        marks.push(mark);
     }
 
     fn count_one_more(&mut self) {
@@ -135,6 +152,7 @@ struct Measured<'a> {
     available: &'a str,
     position_lots: u64,
     mark_ticks: u64,
+    price_scale: Option<u8>,
     marked_usd: &'a str,
     utilization_bps: u64,
     headroom_usd: &'a str,
@@ -156,6 +174,7 @@ fn measured<'a>(exposure: &'a Exposure, product: &str) -> Measured<'a> {
             available,
             position_lots,
             mark_ticks,
+            price_scale,
             marked_usd,
             utilization_bps,
             headroom_usd,
@@ -168,6 +187,7 @@ fn measured<'a>(exposure: &'a Exposure, product: &str) -> Measured<'a> {
             available,
             position_lots: *position_lots,
             mark_ticks: *mark_ticks,
+            price_scale: *price_scale,
             marked_usd,
             utilization_bps: *utilization_bps,
             headroom_usd,
@@ -416,13 +436,21 @@ fn an_unreadable_covered_wallet_is_unknown_and_never_zero() {
 
     assert_eq!(
         unknown_reason(&exposure, "ETH-USD"),
-        "pauli could not read the ETH wallet"
+        "the venue reports the ETH wallet as not ready"
     );
 
     assert!(!exposure.gross.is_measured());
 
     // A covered product is never also listed as outside.
     assert!(exposure.outside.is_empty());
+
+    // Any other reason is a wallet Pauli could not read.
+    case.balances["unreadable_accounts"][0]["reason"] = json!("account request failed");
+
+    assert_eq!(
+        unknown_reason(&case.run(), "ETH-USD"),
+        "pauli could not read the ETH wallet"
+    );
 }
 
 #[test]
@@ -507,15 +535,19 @@ fn wallets_outside_the_limits_are_named_and_not_valued() {
     case.add_wallet("USDC", "100", "100", "0");
     case.add_wallet("GRT", "2.503442231234567891", "2.503442231234567891", "0");
     case.add_unreadable("CLV");
+    case.add_unreadable_for("USDS", "account request failed");
 
     let exposure = case.run();
 
+    // A wallet the venue reports as not ready is named as such. One
+    // Pauli could not read for another reason stays unreadable.
     assert_eq!(
         outside(&exposure),
         [
-            ("CLV", "wallet unreadable"),
+            ("CLV", "wallet not ready"),
             ("GRT", "not modelled by riskrt"),
             ("USDC", "not modelled by riskrt"),
+            ("USDS", "wallet unreadable"),
         ]
     );
 
@@ -524,7 +556,7 @@ fn wallets_outside_the_limits_are_named_and_not_valued() {
 
     assert_eq!(
         exposure.counts(),
-        "3 measured, 0 unknown, gross measured, LIMIT BREACHED, 3 outside"
+        "3 measured, 0 unknown, gross measured, LIMIT BREACHED, 4 outside"
     );
 
     assert!(
@@ -548,10 +580,11 @@ fn wallets_outside_the_limits_are_named_and_not_valued() {
     assert_eq!(
         outside(&exposure),
         [
-            ("CLV", "wallet unreadable"),
+            ("CLV", "wallet not ready"),
             ("ETH", "no limit in the policy"),
             ("GRT", "not modelled by riskrt"),
             ("USDC", "not modelled by riskrt"),
+            ("USDS", "wallet unreadable"),
         ]
     );
 }
@@ -577,7 +610,7 @@ fn amounts_on_a_not_ready_wallet_are_checked_and_change_nothing() {
     let exposure = case.run();
 
     // It stays outside, and no number moves.
-    assert_eq!(outside(&exposure), [("CLV", "wallet unreadable")]);
+    assert_eq!(outside(&exposure), [("CLV", "wallet not ready")]);
     assert_eq!(gross_usd(&exposure), gross_usd(&expected));
     assert_eq!(exposure.counts(), expected.counts());
 
@@ -610,6 +643,136 @@ fn amounts_on_a_not_ready_wallet_are_checked_and_change_nothing() {
         let error = with_amounts(bad.clone()).refusal();
         assert_eq!(error.refusal, Refusal::Balances, "{bad}");
     }
+}
+
+/// A live case holding 1000.5 ADA, quoted at 0.3812 to 0.38125, with
+/// a 500.00 limit.
+fn ada_case() -> Case {
+    let mut case = Case::live();
+
+    case.add_wallet("ADA", "1000.5", "1000.5", "0");
+    case.add_mark("ADA-USD", "0.3812", "0.38125");
+    case.policy["products"]["ADA-USD"] = json!({"max_position_usd": "500"});
+
+    case
+}
+
+#[test]
+fn a_coin_priced_near_a_dollar_is_measured_in_a_finer_tick() {
+    let exposure = ada_case().run();
+
+    // 1000.5 ADA at 0.38125 is 381.440625, rounded up to a cent. With a
+    // tick of one cent the ask would be 0.39 and the value 390.20.
+    let ada = measured(&exposure, "ADA-USD");
+
+    assert_eq!(ada.position_lots, 100_050_000_000);
+    assert_eq!(ada.mark_ticks, 381_250);
+    assert_eq!(ada.price_scale, Some(6));
+    assert_eq!(ada.marked_usd, "381.45");
+    assert_eq!(ada.utilization_bps, 7_629);
+    assert_eq!(ada.headroom_usd, "118.55");
+    assert!(!ada.breached);
+
+    // BTC, ETH and SOL keep a tick of one cent and their numbers.
+    for product in ["BTC-USD", "ETH-USD", "SOL-USD"] {
+        assert_eq!(measured(&exposure, product).price_scale, None);
+    }
+
+    assert_eq!(measured(&exposure, "BTC-USD").mark_ticks, 10_000_001);
+    assert_eq!(measured(&exposure, "BTC-USD").marked_usd, "1500.01");
+    assert_eq!(measured(&exposure, "ETH-USD").marked_usd, "1200.01");
+
+    // Lines stay in riskrt's asset order, and the gross is their sum.
+    let products: Vec<&str> = exposure.assets.iter().map(AssetLine::product).collect();
+
+    assert_eq!(products, ["BTC-USD", "ETH-USD", "SOL-USD", "ADA-USD"]);
+    assert_eq!(gross_usd(&exposure).0, "3081.47");
+    assert!(exposure.outside.is_empty());
+
+    // A mark with more than six decimals still rounds up.
+    let mut deep = ada_case();
+
+    deep.marks["marks"][3]["ask"] = json!("0.3812501");
+
+    assert_eq!(measured(&deep.run(), "ADA-USD").mark_ticks, 381_251);
+
+    // XRP and LINK are measured the same way.
+    let mut more = ada_case();
+
+    more.add_wallet("XRP", "10", "10", "0");
+    more.add_mark("XRP-USD", "2.1344", "2.1345");
+    more.policy["products"]["XRP-USD"] = json!({"max_position_usd": "500"});
+    more.add_wallet("LINK", "2", "2", "0");
+    more.add_mark("LINK-USD", "14.123", "14.125");
+    more.policy["products"]["LINK-USD"] = json!({"max_position_usd": "500"});
+
+    let exposure = more.run();
+
+    assert_eq!(measured(&exposure, "XRP-USD").mark_ticks, 2_134_500);
+    assert_eq!(measured(&exposure, "XRP-USD").marked_usd, "21.35");
+    assert_eq!(measured(&exposure, "LINK-USD").price_scale, Some(6));
+    assert_eq!(measured(&exposure, "LINK-USD").marked_usd, "28.25");
+    assert_eq!(exposure.assets.len(), 6);
+}
+
+#[test]
+fn a_finer_tick_is_stated_on_its_line_and_checked() {
+    let exposure = ada_case().run();
+
+    let text = exposure.to_json().unwrap();
+
+    assert_eq!(Exposure::open(text.as_bytes()).unwrap(), exposure);
+
+    // The file's units stay lots of 0.00000001 and ticks of a cent.
+    // Only the ADA line names a scale of its own.
+    let sealed = body(&text);
+
+    assert_eq!(
+        sealed["units"],
+        json!({"quantity_scale": 8, "price_scale": 2})
+    );
+    assert_eq!(sealed["assets"][3]["price_scale"], json!(6));
+
+    for line in 0..3 {
+        assert!(sealed["assets"][line].get("price_scale").is_none());
+    }
+
+    let reason = |edit: Edit| {
+        let mut body = sealed.clone();
+
+        edit(&mut body);
+
+        let error = Exposure::open(&seal(EXPOSURE_SCHEMA, &body)).unwrap_err();
+
+        assert_eq!(error.refusal, Refusal::Document);
+
+        error.reason
+    };
+
+    let derived = "numbers do not follow from the recorded quantities and marks";
+
+    // The scale of a line follows from its product and cannot be edited.
+    assert_eq!(
+        reason(|body| body["assets"][3]["price_scale"] = json!(2)),
+        derived
+    );
+    assert_eq!(
+        reason(|body| {
+            body["assets"][3]
+                .as_object_mut()
+                .unwrap()
+                .remove("price_scale");
+        }),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["assets"][0]["price_scale"] = json!(6)),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["assets"][3]["mark_ticks"] = json!(39)),
+        derived
+    );
 }
 
 #[test]

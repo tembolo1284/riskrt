@@ -34,7 +34,7 @@ pub use document::{
     AssetLine, Exposure, GrossLine, InputRef, Inputs, Outside, PolicyRef, SCHEMA, UnitsRef,
 };
 
-pub use exposure::{UNITS, assess};
+pub use exposure::{FINE_UNITS, UNITS, assess, units};
 
 pub use policy::POLICY_SCHEMA;
 

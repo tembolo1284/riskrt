@@ -6,8 +6,9 @@ The desk shows what Pauli and riskrt recorded. It computes
 no risk number of its own.
 
 This summary is the riskrt half of that: current marked
-exposure in BTC, ETH and SOL, each measured against an
-explicit limit, written as one file the desk can display.
+exposure in BTC, ETH, SOL, ADA, XRP and LINK, each measured
+against an explicit limit, written as one file the desk can
+display.
 
 It lives in the Pauli adapter:
 
@@ -37,8 +38,13 @@ and renamed into place.
   `limit_utilization` and `concentration_bps`.
 - Long inventory is valued at the ask.
 - Rounding is always against the holder. Quantities round up
-  to lots of 0.00000001, marks round up to cents, and values
+  to lots of 0.00000001, marks round up to ticks, and values
   round up to cents.
+- A tick is one cent for BTC, ETH and SOL. For ADA, XRP and
+  LINK it is 0.000001 USD, because a whole cent would
+  overstate a coin priced near a dollar by a percent or more.
+  Such a line states its own `price_scale`. The file's `units`
+  and every other line are unchanged.
 - Balances older than `max_age_seconds`, or dated after the
   assessment, refuse the whole summary. Nothing is written
   and the previous file is left to age.
@@ -52,6 +58,9 @@ and renamed into place.
 - Pauli may give the venue's amounts for a wallet that is not
   ready to trade. They are checked like any wallet row and
   used for nothing: the wallet is still unreadable here.
+- A wallet the venue reports as not ready is named as
+  `wallet not ready`. One Pauli could not read for any other
+  reason is `wallet unreadable`.
 - A fixture is fictional. It is assessed on its own clock
   and is never written into a live snapshot.
 
@@ -89,9 +98,9 @@ and outside the snapshot directory. There are no defaults.
 ~~~
 
 Amounts are dollars with at most two decimals, written as
-text. Only BTC-USD, ETH-USD and SOL-USD can be named. The
-version and checksum of the file that was used are recorded
-in every summary.
+text. Only BTC-USD, ETH-USD, SOL-USD, ADA-USD, XRP-USD and
+LINK-USD can be named. The version and checksum of the file
+that was used are recorded in every summary.
 
 ## Running
 

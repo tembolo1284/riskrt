@@ -27,7 +27,7 @@ use super::document::{
 
 use super::marks::{self, Marks};
 
-use super::policy::{self, MODELLED, base};
+use super::policy::{self, base};
 
 use super::{DeskError, Environment, Refusal};
 
@@ -42,6 +42,24 @@ pub const UNITS: Units = Units {
 
     price_scale: 2,
 };
+
+/// The same lot with a tick of 0.000001 USD, for assets that
+/// trade below or near a dollar. Rounding such a mark up to a
+/// whole cent would overstate the position by a percent or more.
+pub const FINE_UNITS: Units = Units {
+    price_scale: 6,
+
+    ..UNITS
+};
+
+/// The lots and ticks one asset is measured in.
+pub const fn units(asset: Asset) -> Units {
+    match asset {
+        Asset::Btc | Asset::Eth | Asset::Sol => UNITS,
+
+        Asset::Ada | Asset::Xrp | Asset::Link => FINE_UNITS,
+    }
+}
 
 /// Build the exposure summary from Pauli's two desk files and
 /// a limits file.
@@ -243,6 +261,12 @@ fn evidence(
 
     let product = asset.product();
 
+    if balances.not_ready.iter().any(|entry| entry == currency) {
+        return Ok(Err(format!(
+            "the venue reports the {currency} wallet as not ready"
+        )));
+    }
+
     if balances.unreadable.iter().any(|entry| entry == currency) {
         return Ok(Err(format!("pauli could not read the {currency} wallet")));
     }
@@ -341,16 +365,18 @@ pub(crate) fn measure(
             .ok_or_else(overflow)
     };
 
-    let position_lots = lots(total.ceil_at(UNITS.quantity_scale))?;
+    let units = units(asset);
 
-    let available_lots = lots(available.floor_at(UNITS.quantity_scale))?;
+    let position_lots = lots(total.ceil_at(units.quantity_scale))?;
 
-    let mark_ticks = lots(ask.ceil_at(UNITS.price_scale))?;
+    let available_lots = lots(available.floor_at(units.quantity_scale))?;
+
+    let mark_ticks = lots(ask.ceil_at(units.price_scale))?;
 
     let exposure = marked_exposure(
         asset,
         &AssetState {
-            units: UNITS,
+            units,
 
             position_lots,
 
@@ -380,6 +406,8 @@ pub(crate) fn measure(
 
         mark_ticks,
 
+        price_scale: finer_tick(units)?,
+
         as_of_ms,
 
         marked_usd: usd(limit.used_cents),
@@ -396,6 +424,18 @@ pub(crate) fn measure(
 
         concentration_bps: None,
     })
+}
+
+/// The price scale a line states: none for the file's own tick,
+/// the scale itself for a finer one.
+fn finer_tick(units: Units) -> Result<Option<u8>, DeskError> {
+    if units.price_scale == UNITS.price_scale {
+        return Ok(None);
+    }
+
+    u8::try_from(units.price_scale)
+        .map(Some)
+        .map_err(|_| overflow())
 }
 
 /// Total the measured lines against the gross limit and set
@@ -477,7 +517,7 @@ fn concentration_bps_of(asset_cents: u128, gross_cents: u128) -> Result<u128, De
 fn outside(balances: &Balances, limits: &BTreeMap<Asset, u128>) -> Vec<Outside> {
     let covered: Vec<&str> = limits.keys().map(|asset| base(*asset)).collect();
 
-    let modelled: Vec<&str> = MODELLED.into_iter().map(base).collect();
+    let modelled: Vec<&str> = Asset::ALL.into_iter().map(base).collect();
 
     let mut found = BTreeMap::new();
 
@@ -499,7 +539,13 @@ fn outside(balances: &Balances, limits: &BTreeMap<Asset, u128>) -> Vec<Outside> 
 
     for currency in &balances.unreadable {
         if !covered.contains(&currency.as_str()) {
-            found.insert(currency.as_str(), "wallet unreadable");
+            let reason = if balances.not_ready.contains(currency) {
+                "wallet not ready"
+            } else {
+                "wallet unreadable"
+            };
+
+            found.insert(currency.as_str(), reason);
         }
     }
 

@@ -31,10 +31,6 @@ use super::{envelope, shown};
 
 pub const POLICY_SCHEMA: &str = "riskrt.desk-exposure-policy.v1";
 
-/// The assets the desk summary covers. riskrt-crypto also models ADA, XRP
-/// and LINK. The summary does not value them yet.
-pub(crate) const MODELLED: [Asset; 3] = [Asset::Btc, Asset::Eth, Asset::Sol];
-
 const MAX_AGE_LIMIT_SECONDS: u64 = 3_600;
 
 #[derive(Deserialize)]
@@ -104,7 +100,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ExposurePolicy, String> {
     let mut limits = BTreeMap::new();
 
     for (name, product) in &file.products {
-        let asset = MODELLED
+        let asset = Asset::ALL
             .into_iter()
             .find(|asset| asset.product() == name)
             .ok_or_else(|| format!("riskrt does not model {}", shown(name, 32)))?;
