@@ -43,6 +43,7 @@ pub mod concentration;
 pub mod derivatives;
 pub mod event;
 pub mod exposure;
+pub mod funding;
 pub mod journal;
 pub mod ledger;
 pub mod portfolio;

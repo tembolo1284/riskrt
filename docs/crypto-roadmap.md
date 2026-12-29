@@ -1,6 +1,6 @@
 # riskrt Cryptocurrency Development Roadmap
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
 Development session: Part 3, Phase 11 portfolio snapshots
 Ecosystem integration design: Revision 0.5
 
@@ -872,8 +872,14 @@ External ownership and open commitments still require separate proof.
 #### Batch 3, offline execution and fee comparison
 
 See [replay intake](coinbase-replay-intake.md) for stable paper posting IDs
-and exact fixture debits. The next step is independent funding evidence.
+and exact fixture debits.
 Financial posting remains open.
+
+#### Batch 4, settled paper funding
+
+See [funding evidence](funding-evidence.md) for independent payment and
+cash reconciliation, exact signed atoms and full-window recovery. Next
+retain funding identities across overlapping windows before posting.
 
 Gate 4 remains open. The remaining settlement objectives follow.
 
