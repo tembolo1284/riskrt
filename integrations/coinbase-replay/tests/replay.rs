@@ -562,3 +562,6 @@ fn saved_live_scope_remains_evidence_only() {
         a
     );
 }
+
+#[path = "replay/accounting.rs"]
+mod accounting;

@@ -193,3 +193,27 @@ impl Index {
         }
     }
 }
+
+impl crate::Registry {
+    /// Digest of the binding and every accepted file hash in admission order.
+    /// Retain separately when the registry is known to be current.
+    pub fn anchor(&self) -> Result<String> {
+        self.journal.ensure_current()?;
+        require(
+            self.binding.scope.mode == crate::Mode::OfflineOnly,
+            "paper only",
+        )?;
+        let mut rows: Vec<_> = self
+            .index
+            .receipts
+            .values()
+            .map(|r| (r.sequence, &r.receipt_sha256))
+            .collect();
+        rows.sort_unstable();
+        Ok(crate::model::hash(&crate::model::canonical(&(
+            "riskrt-paper-anchor-v1",
+            &self.binding,
+            rows,
+        ))?))
+    }
+}

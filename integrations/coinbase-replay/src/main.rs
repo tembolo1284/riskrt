@@ -4,8 +4,9 @@ use riskrt_coinbase_replay::{Binding, Error, Registry, Result, read_receipt};
 
 fn usage() -> Error {
     Error::Invalid(
-        "usage: riskrt-coinbase-replay init|inspect JOURNAL ACCOUNT MODE PORTFOLIO\n\
-         or: riskrt-coinbase-replay ingest JOURNAL ACCOUNT MODE PORTFOLIO RECEIPT",
+        "usage: riskrt-coinbase-replay init|inspect|anchor JOURNAL ACCOUNT MODE PORTFOLIO\n\
+         or: riskrt-coinbase-replay ingest JOURNAL ACCOUNT MODE PORTFOLIO RECEIPT\n\
+         or: riskrt-coinbase-replay preview JOURNAL ACCOUNT MODE PORTFOLIO ANCHOR FEE_SHA256 FILE",
     )
 }
 
@@ -31,6 +32,18 @@ fn run() -> Result<()> {
             let mut registry = Registry::open(path, binding)?;
 
             serde_json::to_string(&registry.ingest(&data)?)?
+        }
+
+        ("anchor", []) => Registry::open(path, binding)?.anchor()?,
+
+        ("preview", [pin, sha, file]) => {
+            serde_json::to_string(&riskrt_coinbase_replay::accounting::preview(
+                path,
+                binding,
+                pin,
+                sha,
+                &read_receipt(Path::new(file))?,
+            )?)?
         }
 
         _ => return Err(usage()),

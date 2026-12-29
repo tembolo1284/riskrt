@@ -110,3 +110,35 @@ ledger posting identities in the authoritative riskrt accounting
 service.
 
 Keep this evidence registry distinct from that ledger.
+
+## Phase 11 Batch 3
+
+Run bash scripts/coinbase_replay_intake_demo.sh with sibling Pauli.
+The demo reconstructs the replay, checks the fixture pins and compares
+two fresh preview processes and unchanged registry bytes.
+
+    riskrt-coinbase-replay anchor JOURNAL ACCOUNT OfflineOnly PORTFOLIO
+    riskrt-coinbase-replay preview JOURNAL ACCOUNT OfflineOnly PORTFOLIO ANCHOR FEE_SHA256 FILE
+
+Retain the anchor separately at a trusted cut. It commits to the account
+binding and the ordered sequence and file digest of every admission.
+Pin the exact fee file separately. Regenerating either pin from suspect
+inputs defeats that check. Neither digest proves venue provenance.
+
+The fee statement is a synthetic BTC-USD BUY fixture with explicit USD
+charges. Supply one row per distinct execution, including zero fees.
+Each execution ID, trade ID, base, gross and fee must agree. Amounts are
+canonical scale-18 atom strings. Use compact JSON with sorted object
+keys and one final LF, as for replay. The preview accepts at most 10,000
+charges and 4 MiB. Empty statements and unsupported currencies fail.
+
+The three proposed posting IDs hash canonical JSON arrays containing
+riskrt-paper-post-v1, the binding, execution ID and component label.
+Receipt grouping, fee references and amounts cannot change the keys.
+Reject different economics under a reused key before any future posting.
+Output order is deterministic. Reordered receipt history changes its anchor.
+
+Every original authority flag remains false. This comparison provides
+no spendable funds, durable posting, hold release or permission to trade.
+The replay fee currency remains unknown. Actual fee denomination, funding
+events, source authentication and wallet settlement remain separate work.

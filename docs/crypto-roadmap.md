@@ -863,6 +863,18 @@ independent marks and posting identities against the portfolio ledger.
 #### Batch 1, independent portfolio review
 
 See [portfolio impact](portfolio-impact.md) for inputs and regression coverage.
+
+#### Batch 2, wallet fixtures
+
+Reconcile pinned wallet and mark fixtures in the Pauli adapter (ac27ad0).
+External ownership and open commitments still require separate proof.
+
+#### Batch 3, offline execution and fee comparison
+
+See [replay intake](coinbase-replay-intake.md) for stable paper posting IDs
+and exact fixture debits. The next step is independent funding evidence.
+Financial posting remains open.
+
 Gate 4 remains open. The remaining settlement objectives follow.
 
 Priority: High.

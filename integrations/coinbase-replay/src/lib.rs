@@ -1,6 +1,7 @@
 //! Durable, evidence-only intake. No ledger or venue dependencies.
 #![forbid(unsafe_code)]
 
+pub mod accounting;
 mod index;
 mod journal;
 mod model;
@@ -85,6 +86,14 @@ impl Registry {
 
     /// Strict recovery of every frame; no automatic truncation or repair.
     pub fn open(path: &Path, binding: Binding) -> Result<Self> {
+        Self::recover_with(path, binding, |_| Ok(()))
+    }
+
+    fn recover_with(
+        path: &Path,
+        binding: Binding,
+        mut visit: impl FnMut(&validate::Validated) -> Result<()>,
+    ) -> Result<Self> {
         let mut journal = Journal::open(path)?;
         let genesis = journal
             .read_next()?
@@ -102,6 +111,7 @@ impl Registry {
             )?;
 
             let prepared = index.plan(&binding, &validated)?;
+            visit(&validated)?;
             index.apply(validated, prepared);
         }
 
