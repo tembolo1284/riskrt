@@ -901,6 +901,12 @@ A third pinned signer can uphold the accepted history and close a dispute.
 See [funding evidence](funding-evidence.md). The history stays frozen.
 Amendment, resumption and real source onboarding remain open.
 
+#### Batch 9, linear execution fees and rebates
+
+On de32d76, compare settled fee and cash rows with each original linear
+fill. See [package consumption](package-consumption.md). Review only.
+Next cover separate hedge fills and cross-order identity checks.
+
 Gate 4 remains open. The remaining settlement objectives follow.
 
 Priority: High.

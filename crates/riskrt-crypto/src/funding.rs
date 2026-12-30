@@ -136,7 +136,7 @@ fn index<T: Eq>(rows: &[T], end: impl Fn(&T) -> u64) -> Result<BTreeMap<u64, &T>
     }
     Ok(map)
 }
-fn difference(credit: u128, debit: u128) -> Result<i128, Error> {
+pub(crate) fn difference(credit: u128, debit: u128) -> Result<i128, Error> {
     let mag = credit.abs_diff(debit);
     if credit < debit && mag == i128::MIN.unsigned_abs() {
         return Ok(i128::MIN);

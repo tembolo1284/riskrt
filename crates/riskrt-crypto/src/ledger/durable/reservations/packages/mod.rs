@@ -5,6 +5,7 @@ mod consume;
 mod execution;
 mod execution_wire;
 pub use execution::{HedgeAck, HedgeHistory, HedgeReceipt};
+pub mod fees;
 mod fill_wire;
 mod fills;
 mod hedge;
