@@ -50,7 +50,11 @@ fn data(cut: OrderCut, fills: &[PairFill], amount: i128) -> Data {
 }
 
 fn history(l: &Lab, target: Role, count: usize) -> (Config, Issuer, u64, Data, Data) {
-    let (raw, r, t) = partial_inputs(l.cp.clone());
+    history_for(l, target, count, 73)
+}
+fn history_for(l: &Lab, target: Role, count: usize, h: u128) -> (Config, Issuer, u64, Data, Data) {
+    let (raw, mut r, t) = partial_inputs(Checkpoint::new(&l.archive.0, h).unwrap());
+    r.history = h;
     let c = completion_cfg(raw);
     let n = t * SEC;
     let mut w = c.create(&l.primary.0).unwrap();
@@ -335,4 +339,54 @@ fn restart() {
         assert_eq!(fs::read(&file).unwrap(), torn);
         fs::write(file, bytes).unwrap();
     }
+}
+
+#[test]
+fn atomic_fee_registry() {
+    use fees::registry::{Claim, Policy, Registry};
+    let _guard = SERIAL.lock().unwrap();
+    let make = |h, offset: u128, keep_last: bool| {
+        let l = Lab::new();
+        let (c, w, t, mut a, mut b) = history_for(&l, Role::Linear, 2, h);
+        let saved = l.bytes();
+        for order in [&mut a, &mut b] {
+            for (i, (fee, cash)) in order.0.rows.iter_mut().zip(&mut order.1.rows).enumerate() {
+                if i != 1 || !keep_last {
+                    fee.id += offset;
+                    cash.fee_id = fee.id;
+                    cash.id += offset;
+                }
+            }
+        }
+        let r = w.hedged_fees(t, ev(&a), ev(&b)).unwrap();
+        drop(w);
+        let x = Claim::hedged(&c, &l.primary.0, t, ev(&a), ev(&b), r.checkpoint()).unwrap();
+        assert_eq!(saved, l.bytes());
+        (x, a.0.cut.scope)
+    };
+    let (first, scope) = make(73, 0, false);
+    let p = Policy {
+        scope,
+        history: 900,
+        sources: [11, 22],
+        max_rows: 6,
+    };
+    let (a, b) = (common::Temp::new(), common::Temp::new());
+    let files = || [&a.0, &b.0].map(|d| fs::read(d.join("fees.bin")).unwrap());
+    let mut book = Registry::create(&a.0, &b.0, p.clone()).unwrap();
+    assert!(book.register(&first).unwrap());
+    let before = files();
+    assert!(matches!(
+        book.register(&make(74, 100, true).0),
+        Err(E::Identity)
+    ));
+    assert_eq!(before, files());
+    let second = make(74, 100, false).0;
+    assert!(book.register(&second).unwrap());
+    drop(book);
+    let archive = [first, second];
+    let mut book = Registry::recover(&a.0, &b.0, p, &archive).unwrap();
+    assert!(!book.register(&archive[1]).unwrap());
+    assert_eq!(book.totals().unwrap().net, 2 * (C - D));
+    println!("PASS atomic hedge registry refused duplicate zero row");
 }

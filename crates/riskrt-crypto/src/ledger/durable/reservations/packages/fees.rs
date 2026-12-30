@@ -1,5 +1,6 @@
 //! Read-only fee reconciliation for terminal paper orders.
 mod paired;
+pub mod registry;
 use super::super::codec::{asset, put, text};
 use super::{Config, Issuer, LegEnd, MAX_FILLS_PER_LEG, PairFill, Role, hedge::SEC};
 use crate::{

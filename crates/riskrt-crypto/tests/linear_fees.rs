@@ -1,4 +1,5 @@
 #![cfg(unix)]
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[path = "support/checkpoints.rs"]
 mod common;
 #[path = "support/packages.rs"]
@@ -95,7 +96,16 @@ fn evidence(x: &Inputs) -> Evidence<'_> {
     }
 }
 fn setup(l: &Lab) -> (Config, Issuer, Inputs) {
-    let (c, r, x) = data(l.cp.clone());
+    setup_at(l, 73)
+}
+fn setup_at(l: &Lab, h: u128) -> (Config, Issuer, Inputs) {
+    let (c, mut r, mut x) = data(Checkpoint::new(&l.archive.0, h).unwrap());
+    r.history = h;
+    x.0.cut.approval_id.0 = h;
+    x.1.cut = x.0.cut.clone();
+    build(l, c, r, x)
+}
+fn build(l: &Lab, c: Config, r: Request, x: Inputs) -> (Config, Issuer, Inputs) {
     let mut w = c.create(&l.primary.0).unwrap();
     let a = w.issue(&r, T).unwrap().approval;
     for (role, name) in [(Role::Spot, "S"), (Role::Linear, "L")] {
@@ -123,6 +133,7 @@ fn setup(l: &Lab) -> (Config, Issuer, Inputs) {
 
 #[test]
 fn replay() {
+    let _guard = SERIAL.lock().unwrap();
     if let Some(p) = env::var_os("RISKRT_R11L1_READ") {
         let cp = Checkpoint::new(env::var_os("RISKRT_R11L1_COPY").unwrap(), 73).unwrap();
         let (c, _, x) = data(cp);
@@ -183,6 +194,7 @@ fn replay() {
 
 #[test]
 fn refuse_edits() {
+    let _guard = SERIAL.lock().unwrap();
     let l = Lab::new();
     let (_, w, base) = setup(&l);
     let saved = l.bytes();
@@ -258,6 +270,7 @@ fn refuse_edits() {
 
 #[test]
 fn exact_boundaries() {
+    let _guard = SERIAL.lock().unwrap();
     let l = Lab::new();
     let (_, w, mut x) = setup(&l);
     let mut review = |values: [i128; 3], d, b| {
@@ -283,6 +296,7 @@ fn exact_boundaries() {
 
 #[test]
 fn reject_torn_journals() {
+    let _guard = SERIAL.lock().unwrap();
     let l = Lab::new();
     let (c, w, x) = setup(&l);
     let r = w.linear_fees(T, evidence(&x)).unwrap();
@@ -304,3 +318,6 @@ fn reject_torn_journals() {
         fs::write(path, v).unwrap();
     }
 }
+
+#[path = "linear_fees/book.rs"]
+mod book;

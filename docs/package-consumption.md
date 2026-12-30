@@ -330,3 +330,33 @@ Config::replay_hedged_fees to rebuild from all three journals read-only.
 The Batch 9 R11L1 format is unchanged. This review neither authenticates
 sources nor deduplicates across packages. It posts no cash, releases
 no hold and grants no trading authority.
+
+## Phase 11 Batch 11
+
+Give one Unix Registry exclusive ownership of a paper ledger scope
+and a fixed pair of independently trusted fee and cash sources. Persist
+its unique nonzero history and Policy separately. Use two new private
+directories on independent storage. Never split a payment namespace
+between writers or reset a full registry.
+
+Authenticate and retain statements, package journals, configuration
+and the independent Batch 9 or 10 checkpoint. Claim::linear and
+Claim::hedged recheck these inputs under read-only package locks.
+Archive the intended claim before registration. Retain the original
+acceptance order, excluding retries. Identical package approvals and
+checkpoint bytes return false. Changed evidence for an accepted key,
+overlapping approvals or reused fee or movement IDs fail. Each source
+has its own ID space. Match IDs remain local to each order. All fills
+count, including zeros. Limits are 4096 packages and a configured
+1 to 65536 rows. Totals are gross USD18 debits, credits and signed net.
+
+Each fees.bin stores a policy header, checkpoint chunks and a totals
+record per accepted package. Rebuild the complete ordered claim list
+from independent evidence before Registry::recover. Both files must
+match every record and end at the same cut. After an uncertain write,
+stop and review the pending claim against both copies. Never truncate,
+repair automatically or lower the retained cut. Simultaneous rollback
+of all evidence cannot be detected locally.
+
+This registry records reviewed fees. Source authentication, distributed
+ownership, cash posting, P&L and hold release remain separate.

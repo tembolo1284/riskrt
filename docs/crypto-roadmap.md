@@ -911,7 +911,12 @@ fill. See [package consumption](package-consumption.md). Review only.
 On 6a8d48a, reconcile both execution histories against settled USD18
 fees and cash. Reject reused payment identities across the orders and
 verify the combined checkpoint on restart. The hold stays frozen.
-Next address duplicate payments across packages before any posting.
+
+#### Batch 11, durable cross-package fee checks
+
+Use fees::registry for independently replayed linear and hedged paper
+packages. See [package consumption](package-consumption.md). Keep the
+accepted claim order outside both journals. Cash posting remains open.
 
 Gate 4 remains open. The remaining settlement objectives follow.
 
