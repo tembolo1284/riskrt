@@ -78,3 +78,57 @@ operation follows. This is local deduplication within one history.
 Use the funding_registry example with create, extend and retry in separate
 processes under the same fresh directory. The fixture adds 3, 1 and 0
 events. Four distinct periods leave a net credit of one USD atom.
+
+## Phase 11 Batch 6
+
+Use integrations/funding on Unix for offline paper statements. Its Registry
+owns a Batch 5 store. Only this adapter verifies the detached signatures.
+An existing unsigned store on its own cannot establish provenance.
+
+Pin the Series, both Ed25519 public keys and highest confirmed period count
+outside both journals. Use distinct keys and independently establish who
+owns each source. Never take keys from the message. Bind one immutable
+mapping per history. This verifies the configured signers of a synthetic
+format. Venue authenticity, key provisioning, revocation, freshness beyond
+the caller's cut and real-world source independence are external duties.
+
+### R11S1 signed bytes
+
+Use exact ASCII with one space between fields and LF after every line.
+Numbers are canonical decimal without padding, plus signs or negative zero.
+Identifiers are printable ASCII without whitespace, 1 to 128 bytes.
+Each role signs its own entire statement, including row order and final LF.
+The 64 signature bytes travel separately. Limit each input to 3 MiB,
+8192 rows and 4096 intervals. The header has the following fields in order.
+
+    R11S1 role history funding_id cash_id paper venue account portfolio product asset_pair perp quantity_atoms quantity_scale price_atoms price_scale after through interval USD 18
+    settled row_count gross_debit gross_credit
+    start end payment_id signed_usd_atoms
+
+Use funding or cash for role. Append a cash movement ID to each cash row.
+Times are Unix seconds. Amounts are USD atoms. The caller supplies the
+expected (after, through] range. Only settled records can extend history.
+
+### Corrections and restarts
+
+A signed correction or reversal in place of settled, or conflicting
+redelivery of an existing endpoint, requires manual review. Reject the
+whole window, including new rows. Preserve the original records and both
+incoming statements. The operator must suspend the affected feed pending
+investigation. The refusal itself is not a durable suspension. No automatic
+amendment, compensation, posting, hold release or execution is supported.
+
+Archive the original signed inputs outside the journals before ingestion.
+Retain the ordered list of extensions and the count separately. A delivery
+that adds zero periods needs no replay entry. After a lost reply, include
+a pending extension only if it matches the recovered history. Never lower
+the independent count. Recovery checks every signature and reconciled
+movement, including overlaps, against the recovered registry without
+appending. It requires full coverage starting at the first cut. Stop on
+any discrepancy. Equivalent signed inputs can establish the same movements.
+Exact delivery history still depends on the external archive.
+
+Run the signed example with create, extend and retry on one fresh directory.
+The public test fixtures use synthetic signatures generated independently
+with Python cryptography. All test keys are public and unsuitable for use
+outside these fixtures.

@@ -883,8 +883,13 @@ cash reconciliation, exact signed atoms and full-window recovery.
 #### Batch 5, durable paper funding registry
 
 Builds on 007daf1. See [funding evidence](funding-evidence.md) for
-cross-window deduplication, dual journals and restart checks. Next
-bind authenticated source records and correction policy before posting.
+cross-window deduplication, dual journals and restart checks.
+
+#### Batch 6, signed paper funding intake
+
+Verify two signed statements, refer corrections for manual review and
+recheck retained evidence against recovered events. See [funding evidence](funding-evidence.md).
+Durable correction handling and real source onboarding remain open.
 
 Gate 4 remains open. The remaining settlement objectives follow.
 

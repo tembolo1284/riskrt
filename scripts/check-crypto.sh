@@ -119,4 +119,10 @@ step "Synthetic end-to-end smoke test"
 
 bash scripts/crypto-smoke.sh "${mode[@]}"
 
+step "Signed paper funding"
+fund=integrations/funding/Cargo.toml
+cargo fmt --manifest-path "$fund" -- --check
+cargo test "${mode[@]}" --locked --manifest-path "$fund" --all-targets
+cargo clippy "${mode[@]}" --locked --manifest-path "$fund" --all-targets -- -D warnings
+
 step "Crypto integration check passed"
