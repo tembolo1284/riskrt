@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "intake/review.rs"]
+mod review;
 mod support;
 use ed25519_dalek::{Signer, SigningKey};
 use riskrt_funding::{Delivery, Error, Registry, Signed, Trust};

@@ -41,7 +41,7 @@ fn parse<T>(
     role: &str,
     source: u64,
     row: fn(&mut Split<'_, char>) -> Result<T>,
-) -> Result<Statement<T>> {
+) -> Result<Option<Statement<T>>> {
     let w = &c.window;
     let s = &w.scope;
     let k = &w.contract;
@@ -69,11 +69,11 @@ fn parse<T>(
         return Err(Error::Binding);
     }
     let mut f = lines.next().ok_or(Error::Format)?.split(' ');
-    match field(&mut f)? {
-        "settled" => (),
-        "correction" | "reversal" => return Err(Error::ManualReview),
+    let notice = match field(&mut f)? {
+        "settled" => false,
+        "correction" | "reversal" => true,
         _ => return Err(Error::Format),
-    }
+    };
     let count: usize = number(&mut f)?;
     if count == 0 || count > 2 * MAX_FUNDING_EVENTS {
         return Err(Error::Size);
@@ -94,7 +94,10 @@ fn parse<T>(
     if lines.next().is_some() {
         return Err(Error::Format);
     }
-    Ok(Statement {
+    if notice {
+        return Ok(None);
+    }
+    Ok(Some(Statement {
         window: w.clone(),
         source,
         currency: "USD".into(),
@@ -103,12 +106,12 @@ fn parse<T>(
         debit,
         credit,
         rows,
-    })
+    }))
 }
-pub(super) fn payments(h: u128, c: &Cut, b: &[u8]) -> Result<Statement<Payment>> {
+pub(super) fn payments(h: u128, c: &Cut, b: &[u8]) -> Result<Option<Statement<Payment>>> {
     parse(h, c, b, "funding", c.funding_source, payment)
 }
-pub(super) fn movements(h: u128, c: &Cut, b: &[u8]) -> Result<Statement<Movement>> {
+pub(super) fn movements(h: u128, c: &Cut, b: &[u8]) -> Result<Option<Statement<Movement>>> {
     parse(h, c, b, "cash", c.cash_source, |f| {
         Ok(Movement {
             payment: payment(f)?,

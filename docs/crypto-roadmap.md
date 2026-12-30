@@ -1,6 +1,6 @@
 # riskrt Cryptocurrency Development Roadmap
 
-Last updated: 2026-12-29
+Last updated: 2026-12-30
 Development session: Part 3, Phase 11 portfolio snapshots
 Ecosystem integration design: Revision 0.5
 
@@ -889,7 +889,12 @@ cross-window deduplication, dual journals and restart checks.
 
 Verify two signed statements, refer corrections for manual review and
 recheck retained evidence against recovered events. See [funding evidence](funding-evidence.md).
-Durable correction handling and real source onboarding remain open.
+
+#### Batch 7, durable suspension of disputed signed funding
+
+Retain the first dispute across restarts. Freeze the signed paper history
+without changing accepted movements. Review resolution and real source
+onboarding remain open.
 
 Gate 4 remains open. The remaining settlement objectives follow.
 

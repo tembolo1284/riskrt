@@ -1,5 +1,6 @@
 //! Offline evidence for one paper series. No balance or hold changes.
 mod disk;
+mod review;
 use super::{
     Cut, Error, LedgerEnvironment, LinearContractKind, MAX_FUNDING_EVENTS, Movement, Payment,
     Statement, difference, reconcile, valid,
@@ -20,6 +21,7 @@ pub enum Failure {
     Diverged,
     Rollback,
     Poisoned,
+    Suspended,
 }
 impl From<Error> for Failure {
     fn from(e: Error) -> Self {
@@ -105,6 +107,7 @@ pub struct Totals {
 pub struct Store {
     series: Series,
     files: Pair,
+    guard: Option<review::Guard>,
     totals: Totals,
     events: BTreeMap<u64, Movement>,
     payments: BTreeSet<String>,
@@ -114,7 +117,7 @@ pub struct Store {
 
 impl Store {
     pub fn create(root: &Path, retained: &Path, series: Series) -> Result<Self> {
-        Self::load(root, retained, series, None)
+        Self::load(root, retained, series, None, None)
     }
     /// Minimum is the externally retained count of unique periods.
     pub fn recover(
@@ -124,15 +127,69 @@ impl Store {
         minimum: usize,
         now: u64,
     ) -> Result<Self> {
-        Self::load(root, retained, series, Some((minimum, now)))
+        Self::load(root, retained, series, Some((minimum, now)), None)
     }
+    /// Signed profile. The adapter verifies both signatures and retains the
+    /// disputed delivery externally. None for pin means create once.
+    pub fn guarded(
+        root: &Path,
+        retained: &Path,
+        series: Series,
+        keys: [[u8; 32]; 2],
+        pin: Option<(usize, u64)>,
+        dispute: Option<[u8; 128]>,
+    ) -> Result<Self> {
+        if pin.is_none() && dispute.is_some() {
+            return Err(Failure::Rollback);
+        }
+        let mut header = b"R11G1".to_vec();
+        header.extend(keys.into_iter().flatten());
+        header.extend(series.header()?.bytes());
+        let mut s = Self::load(root, retained, series, pin, Some(&header))?;
+        s.guard = Some(review::Guard::open(
+            root,
+            retained,
+            &header,
+            pin.is_none(),
+            s.totals,
+            dispute,
+        )?);
+        s.view()?;
+        Ok(s)
+    }
+
+    pub fn suspended(&self) -> Result<bool> {
+        self.view()?;
+        Ok(self.guard.as_ref().is_some_and(review::Guard::stopped))
+    }
+
+    /// Preserve both economic journals. Any uncertain write poisons this handle.
+    pub fn suspend(&mut self, id: [u8; 128]) -> Result<()> {
+        if self.suspended()? {
+            return Err(Failure::Suspended);
+        }
+        let guard = self.guard.as_mut().ok_or(Failure::Diverged)?;
+        self.failed = true;
+        guard.stop(self.totals, id)?;
+        self.files.check(false)?;
+        self.failed = false;
+        Ok(())
+    }
+
     fn load(
         root: &Path,
         retained: &Path,
         series: Series,
         pin: Option<(usize, u64)>,
+        profile: Option<&[u8]>,
     ) -> Result<Self> {
-        let files = Pair::open(root, retained, series.header()?.as_bytes(), pin.is_none())?;
+        let plain = series.header()?;
+        let files = Pair::open(
+            root,
+            retained,
+            profile.unwrap_or(plain.as_bytes()),
+            pin.is_none(),
+        )?;
         let totals = Totals {
             through: series.first.window.after,
             ..Totals::default()
@@ -140,6 +197,7 @@ impl Store {
         let mut book = Self {
             series,
             files,
+            guard: None,
             totals,
             events: BTreeMap::new(),
             payments: BTreeSet::new(),
@@ -170,6 +228,9 @@ impl Store {
             return Err(Failure::Poisoned);
         }
         self.files.check(false)?;
+        if let Some(g) = &self.guard {
+            g.check()?;
+        }
         Ok(self.totals)
     }
     pub fn event(&self, end: u64) -> Result<Option<&Movement>> {
@@ -185,6 +246,45 @@ impl Store {
         p: &Statement<Payment>,
         m: &Statement<Movement>,
     ) -> Result<usize> {
+        if self.suspended()? {
+            return Err(Failure::Suspended);
+        }
+        let rows = self.additions(cut, now, p, m)?;
+        let n = rows.len();
+        if n == 0 {
+            self.view()?;
+            return Ok(0);
+        }
+        let totals = self.plan(&rows)?;
+        self.failed = true;
+        self.files.append(&rows, totals)?;
+        self.apply(rows, totals);
+        self.failed = false;
+        Ok(n)
+    }
+
+    /// Recheck an alleged conflicting delivery without any append.
+    pub fn verify_conflict(
+        &self,
+        cut: &Cut,
+        now: u64,
+        p: &Statement<Payment>,
+        m: &Statement<Movement>,
+    ) -> Result<()> {
+        match self.additions(cut, now, p, m) {
+            Err(Failure::Review(Error::Conflict)) => Ok(()),
+            Err(e) => Err(e),
+            Ok(_) => Err(Failure::Diverged),
+        }
+    }
+
+    fn additions(
+        &self,
+        cut: &Cut,
+        now: u64,
+        p: &Statement<Payment>,
+        m: &Statement<Movement>,
+    ) -> Result<Vec<Movement>> {
         let current = self.view()?;
         let mut expected = self.series.first.clone();
         expected.window.after = cut.window.after;
@@ -207,17 +307,7 @@ impl Store {
                 rows.push(row)
             }
         }
-        let n = rows.len();
-        if n == 0 {
-            self.view()?;
-            return Ok(0);
-        }
-        let totals = self.plan(&rows)?;
-        self.failed = true;
-        self.files.append(&rows, totals)?;
-        self.apply(rows, totals);
-        self.failed = false;
-        Ok(n)
+        Ok(rows)
     }
 
     fn plan(&self, rows: &[Movement]) -> Result<Totals> {

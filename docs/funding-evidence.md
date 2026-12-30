@@ -115,7 +115,7 @@ A signed correction or reversal in place of settled, or conflicting
 redelivery of an existing endpoint, requires manual review. Reject the
 whole window, including new rows. Preserve the original records and both
 incoming statements. The operator must suspend the affected feed pending
-investigation. The refusal itself is not a durable suspension. No automatic
+investigation. Batch 7 adds a durable stop. No automatic
 amendment, compensation, posting, hold release or execution is supported.
 
 Archive the original signed inputs outside the journals before ingestion.
@@ -132,3 +132,39 @@ Run the signed example with create, extend and retry on one fresh directory.
 The public test fixtures use synthetic signatures generated independently
 with Python cryptography. All test keys are public and unsuitable for use
 outside these fixtures.
+
+## Phase 11 Batch 7
+
+Use fresh private directories and a new history ID for the signed R11G1
+profile. All four files bind the series and both ordered public keys.
+The unsigned Store keeps its existing format. Never upgrade older journals
+in place or treat a missing review file as clearance.
+
+Archive each signed pair before delivery. Both signatures, headers, row
+syntax and the elapsed interval grid must pass before an explicit correction
+or reversal can stop the history. The notice rows never enter accounting.
+For settled statements a conflicting duplicate endpoint or a reconciled
+rewrite of accepted history also stops intake. Other invalid inputs are
+refused without creating a review record.
+
+Each review.bin has its own role and uses the existing locked, sequenced,
+synced frames. The first stop appends the funding and cash signatures and
+accepted totals to both files. ManualReview blocks all further deliveries,
+including retries. Use suspended() and view() for diagnosis. There is no
+release, amendment, cash posting or execution path.
+
+Retain the exact first dispute, accepted count and ordered extensions
+independently. Use recover_suspended with those inputs after a stop.
+It rechecks the original signatures and trigger and can only recover a
+blocked history. Ordinary recovery refuses a recorded stop. A count alone
+cannot detect coordinated rollback of both review files. Never discard the
+external dispute or fall back to ordinary recovery after a failed check.
+
+On an uncertain write or lost reply, suspend intake externally and preserve
+all files and pending evidence. A crash before the first durable write can
+leave no local trace. Never infer clearance from a missing acknowledgement.
+Keep incomplete or divergent histories offline for investigation.
+
+For a synthetic restart run signed create, then review stop and review
+recover in separate processes on the same directory. The fault action
+requires a disposable second fixture and a Linux file size limit.
