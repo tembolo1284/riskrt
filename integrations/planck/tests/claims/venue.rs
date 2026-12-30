@@ -27,6 +27,8 @@ impl Lab {
             let mut bytes = [0; LoginRequest::SIZE];
             s.read_exact(&mut bytes).unwrap();
             let req = LoginRequest::decode(&bytes).unwrap();
+            assert_eq!(req.known, fixture::VENUE);
+            assert_eq!(req.epoch, 100);
             let login = LoginAccepted {
                 session_id: req.client_id as u16,
                 epoch: 100,
@@ -34,6 +36,7 @@ impl Lab {
                 live_from: 1,
                 last_client_order_id: 0,
                 idle_timeout_ms: 0,
+                venue: fixture::VENUE,
             };
             s.write_all(&login.to_bytes()).unwrap();
             let mut bytes = [0; NewOrder::SIZE];

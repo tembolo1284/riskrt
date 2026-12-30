@@ -16,6 +16,7 @@ fn prepare(
     proof: &Resume,
 ) -> LabResult<(LedgerTerminalEvidence, Vec<M>)> {
     role.verify(c)?;
+    proof.verify_observed_floor(&c.ids)?;
     let path = dir.join(role.directory());
     let reports = ReportJournal::recover(&path.join("resume.reports"), &c.ids)?;
     let registry = OrderRegistry::recover(&path.join("resume.orders"), &c.ids, &reports)?;

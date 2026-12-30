@@ -450,6 +450,8 @@ fn request_cancel(l: &Lab) {
         let mut req = [0; LoginRequest::SIZE];
         s.read_exact(&mut req).unwrap();
         let q = LoginRequest::decode(&req).unwrap();
+        assert_eq!(q.known, fixture::VENUE);
+        assert_eq!(q.epoch, 100);
         let response = LoginAccepted {
             session_id: q.client_id as u16,
             epoch: 100,
@@ -457,6 +459,7 @@ fn request_cancel(l: &Lab) {
             live_from: q.next_report,
             last_client_order_id: 1,
             idle_timeout_ms: 0,
+            venue: fixture::VENUE,
         };
         s.write_all(&response.to_bytes()).unwrap();
         let mut buf = [0; CancelOrder::SIZE];

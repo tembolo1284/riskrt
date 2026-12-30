@@ -4,10 +4,17 @@ use pauli_core::{
     instrument::{DecimalIncrement, InstrumentSpec},
     venue::{ExecutionEnvironment, ExecutionScope, ScopedClientOrderId, VenueId},
 };
-use pauli_planck::{CancelClaims, PlanckAdapter, ReportCheckpoint, SymbolBinding};
+use pauli_planck::{CancelClaims, PlanckAdapter, ReportCursor, SymbolBinding};
 use pauli_submit::venue::{VenueClientOrderId, VenueOrder, VenueProduct};
 use riskrt_crypto::{Asset, LinearInstrumentId};
 use std::num::{NonZeroU16, NonZeroU64};
+
+// The managed history in Lab::inputs, on a disposable local fixture.
+pub const VENUE: planck_wire::VenueId = planck_wire::VenueId {
+    history_high: 0,
+    history_low: 1,
+    generation: 1,
+};
 
 pub struct Lab {
     pub hedge: Option<Role>,
@@ -166,7 +173,22 @@ impl Lab {
         let mut ids =
             ClientIds::create(&dir.join("ids.journal"), scope.clone(), ch.client).unwrap();
         let one = NonZeroU64::MIN;
-        let cp = ReportCheckpoint::new(scope.clone(), ch.client, self.route.epoch, one).unwrap();
+        let cp = ReportCursor::from_login(
+            &ids,
+            None,
+            planck_wire::LoginAccepted {
+                session_id: ch.client.get(),
+                epoch: self.route.epoch.get(),
+                next_report: 1,
+                live_from: 1,
+                last_client_order_id: 0,
+                idle_timeout_ms: 0,
+                venue: VENUE,
+            },
+        )
+        .unwrap()
+        .checkpoint()
+        .clone();
         let reports = ReportJournal::create(&dir.join("reports.journal"), &ids, &cp).unwrap();
         let mut orders =
             OrderRegistry::create(&dir.join("orders.journal"), &ids, &reports).unwrap();

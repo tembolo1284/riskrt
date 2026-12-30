@@ -15,7 +15,7 @@ riskrt-crypto = { path = "../../crates/riskrt-crypto" }
 pauli-core = { path = "../../../pauli/crates/pauli-core" }
 pauli-planck = { path = "../../../pauli/crates/pauli-planck" }
 
-planck-wire = { path = "../../../planck/rust/planck-wire", version = "0.4.0" }
+planck-wire = { path = "../../../planck/rust/planck-wire", version = "0.5.1" }
 
 dirac-paper-proposal = { path = "../../../dirac/integrations/paper" }
 

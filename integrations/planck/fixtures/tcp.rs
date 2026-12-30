@@ -18,7 +18,7 @@ use pauli_core::{
 };
 
 use pauli_planck::{
-    CancelClaims, ClientIds, OrderRegistry, PaperClaims, PlanckAdapter, ReportCheckpoint,
+    CancelClaims, ClientIds, OrderRegistry, PaperClaims, PlanckAdapter, ReportCursor,
     ReportJournal, SymbolBinding,
 };
 
@@ -55,6 +55,13 @@ pub const PRICE_TICKS: i32 = 5_000_000;
 pub const OPEN_LOTS: u32 = LOTS - FILL_LOTS;
 
 pub const TOKEN: u64 = 12345;
+
+// This identity is only used by the disposable local TCP fixture.
+pub const VENUE: planck_wire::VenueId = planck_wire::VenueId {
+    history_high: 0,
+    history_low: 1,
+    generation: 1,
+};
 
 pub const INITIAL_CASH: u128 = 100 * USD_ATOMS_PER_DOLLAR;
 
@@ -237,13 +244,22 @@ impl TcpFixture {
     pub fn create(path: &Path) -> Self {
         let mut ids = ClientIds::create(&path.join("ids.journal"), scope(), client_id()).unwrap();
 
-        let checkpoint = ReportCheckpoint::new(
-            scope(),
-            client_id(),
-            NonZeroU64::new(100).unwrap(),
-            NonZeroU64::MIN,
+        let checkpoint = ReportCursor::from_login(
+            &ids,
+            None,
+            planck_wire::LoginAccepted {
+                session_id: client_id().get(),
+                epoch: 100,
+                next_report: 1,
+                live_from: 1,
+                last_client_order_id: 0,
+                idle_timeout_ms: 0,
+                venue: VENUE,
+            },
         )
-        .unwrap();
+        .unwrap()
+        .checkpoint()
+        .clone();
 
         let reports =
             ReportJournal::create(&path.join("reports.journal"), &ids, &checkpoint).unwrap();

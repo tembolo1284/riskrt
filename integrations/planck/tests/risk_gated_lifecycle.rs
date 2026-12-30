@@ -322,6 +322,91 @@ fn disconnect_before_acceptance_retains_consumed_hold() {
 }
 
 #[test]
+fn identity_refusals_after_send_do_not_release_or_repeat() {
+    use pauli_planck::PlanckError;
+    use planck_wire::LoginRejectReason;
+    use std::fs;
+
+    let directory = TestDirectory::new();
+    let mut fixture = TcpFixture::create(directory.path());
+    fixture.admit();
+    let approved = approve(&fixture);
+    let (address, venue) = peer::spawn(Scenario::DisconnectAfterOrder);
+    let mut session = TcpSession::connect(
+        address,
+        &fixture.ids,
+        Some(fixture.reports.checkpoint()),
+        TOKEN,
+        TIMEOUT,
+    )
+    .unwrap();
+    let sent = send_risk_gated(
+        &mut fixture.paper,
+        &mut session,
+        &fixture.registry,
+        &fixture.reports,
+        &mut fixture.claims,
+        approved,
+    )
+    .unwrap();
+    assert_eq!(sent.disposition(), RiskSendDisposition::WriteCompleted);
+    assert!(session.receive(&mut fixture.reports).is_err());
+    drop(session);
+    venue.join().unwrap();
+    drop(fixture);
+
+    let files = [
+        "ids.journal",
+        "orders.journal",
+        "reports.journal",
+        "claims.journal",
+        "cancels.journal",
+        "riskrt.paper",
+    ];
+    let snapshot = || files.map(|name| fs::read(directory.path().join(name)).unwrap());
+    let before = snapshot();
+    for reason in [
+        LoginRejectReason::WrongVenue,
+        LoginRejectReason::StaleVenue,
+        LoginRejectReason::TwinVenue,
+    ] {
+        let recovered = TcpFixture::recover(directory.path());
+        let (address, venue) = peer::refuse_login(reason);
+        assert!(matches!(
+            TcpSession::connect(address, &recovered.ids, Some(recovered.reports.checkpoint()), TOKEN, TIMEOUT),
+            Err(PlanckError::LoginRefused(actual)) if actual == reason
+        ));
+        venue.join().unwrap();
+        assert!(recovered.claims.is_claimed(WIRE_ID));
+        assert!(recovered.reports.reports().is_empty());
+        assert!(
+            recovered
+                .paper
+                .approval(APPROVAL_ID)
+                .unwrap()
+                .unwrap()
+                .is_consumed()
+        );
+        assert_eq!(
+            recovered.paper.status().unwrap().ledger.held_usd_atoms,
+            INITIAL_HOLD
+        );
+        assert!(matches!(
+            prepare_risk_send(
+                &recovered.paper,
+                &recovered.registry,
+                &recovered.reports,
+                risk_order(),
+                5_000
+            ),
+            Err(GateError::ApprovalNotReserved)
+        ));
+        drop(recovered);
+        assert_eq!(snapshot(), before);
+    }
+}
+
+#[test]
 fn recovery_applies_durable_unreconciled_execution() {
     let directory = TestDirectory::new();
 

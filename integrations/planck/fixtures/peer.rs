@@ -17,7 +17,7 @@ use planck_wire::{
 
 use riskrt_planck::gate::unix_millis;
 
-use crate::tcp_fixture::{FILL_LOTS, LOTS, OPEN_LOTS, PRICE_TICKS, VENUE_ORDER_ID, WIRE_ID};
+use crate::tcp_fixture::{FILL_LOTS, LOTS, OPEN_LOTS, PRICE_TICKS, VENUE, VENUE_ORDER_ID, WIRE_ID};
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -52,6 +52,28 @@ pub fn spawn(scenario: Scenario) -> (SocketAddr, JoinHandle<()>) {
     (address, handle)
 }
 
+// After an uncertain send, even an explicit identity refusal is not a
+// terminal execution receipt. No additional bytes may follow this login.
+pub fn refuse_login(reason: planck_wire::LoginRejectReason) -> (SocketAddr, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+        let mut bytes = [0; LoginRequest::SIZE];
+        stream.read_exact(&mut bytes).unwrap();
+        let login = LoginRequest::decode(&bytes).unwrap();
+        assert_eq!(login.known, VENUE);
+        assert_eq!(login.epoch, 100);
+        assert_eq!(login.next_report, 1);
+        stream
+            .write_all(&planck_wire::LoginRejected { reason }.to_bytes())
+            .unwrap();
+        expect_eof(&mut stream);
+    });
+    (address, handle)
+}
+
 fn run(stream: &mut TcpStream, scenario: Scenario) {
     let mut login_bytes = [0_u8; <LoginRequest as Message>::SIZE];
 
@@ -59,6 +81,8 @@ fn run(stream: &mut TcpStream, scenario: Scenario) {
 
     let login = LoginRequest::decode(&login_bytes).unwrap();
 
+    assert_eq!(login.protocol_version, planck_wire::PROTOCOL_VERSION);
+    assert_eq!(login.known, VENUE);
     assert_eq!(login.epoch, 100);
     assert_eq!(login.next_report, 1);
 
@@ -80,6 +104,7 @@ fn run(stream: &mut TcpStream, scenario: Scenario) {
         live_from,
 
         last_client_order_id: 0,
+        venue: VENUE,
     };
 
     stream.write_all(&accepted.to_bytes()).unwrap();
