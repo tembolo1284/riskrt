@@ -21,8 +21,8 @@ use super::balances::{self, Balances};
 use super::decimal::{Decimal, cents, usd};
 
 use super::document::{
-    AssetLine, BASIS, Exposure, GrossLine, InputRef, Inputs, Outside, PolicyRef, QUOTE, UnitsRef,
-    VALUATION,
+    AssetLine, BASIS, Exposure, GrossLine, InputRef, Inputs, Outside, PolicyRef, PortfolioLine,
+    QUOTE, UnitsRef, VALUATION, VALUE_AT, Valued,
 };
 
 use super::marks::{self, Marks};
@@ -76,6 +76,31 @@ pub fn assess(
     marks: &[u8],
     policy: &[u8],
     wall_clock_ms: u64,
+) -> Result<Exposure, DeskError> {
+    build(balances, marks, policy, wall_clock_ms, false)
+}
+
+/// [`assess`], and also what the holdings and the cash are
+/// worth.
+///
+/// The value prices holdings at the bid and rounds every
+/// amount down to cents, so it never overstates. It is stated
+/// only when every covered product and the cash are measured.
+pub fn assess_valued(
+    balances: &[u8],
+    marks: &[u8],
+    policy: &[u8],
+    wall_clock_ms: u64,
+) -> Result<Exposure, DeskError> {
+    build(balances, marks, policy, wall_clock_ms, true)
+}
+
+fn build(
+    balances: &[u8],
+    marks: &[u8],
+    policy: &[u8],
+    wall_clock_ms: u64,
+    valued: bool,
 ) -> Result<Exposure, DeskError> {
     let policy = policy::parse(policy).map_err(|reason| DeskError::new(Refusal::Policy, reason))?;
 
@@ -168,6 +193,14 @@ pub fn assess(
 
     let gross = gross(&mut assets, policy.max_gross_cents)?;
 
+    let outside = outside(&balances, &policy.limits);
+
+    let portfolio = if valued {
+        Some(value(&assets, cash(&balances)?, outside.len() as u64)?)
+    } else {
+        None
+    };
+
     Ok(Exposure {
         environment: balances.environment.word().to_owned(),
 
@@ -219,7 +252,9 @@ pub fn assess(
 
         gross,
 
-        outside: outside(&balances, &policy.limits),
+        portfolio,
+
+        outside,
 
         complete_and_idle: false,
 
@@ -506,6 +541,111 @@ pub(crate) fn gross(
         excess_usd: usd(limit.excess_cents),
 
         breached: limit.is_breached(),
+    })
+}
+
+/// The cash wallets' total, or the reason it cannot be stated.
+fn cash(balances: &Balances) -> Result<Result<Decimal, String>, DeskError> {
+    let currency = balances.cash_currency.as_str();
+
+    if currency != QUOTE {
+        return Ok(Err(format!("cash is held in {currency}, not {QUOTE}")));
+    }
+
+    if balances.not_ready.iter().any(|entry| entry == currency) {
+        return Ok(Err(format!(
+            "the venue reports the {currency} wallet as not ready"
+        )));
+    }
+
+    if balances.unreadable.iter().any(|entry| entry == currency) {
+        return Ok(Err(format!("pauli could not read the {currency} wallet")));
+    }
+
+    let mut total = Decimal::ZERO;
+
+    for holding in &balances.cash {
+        total = total.checked_add(holding.total).ok_or_else(overflow)?;
+    }
+
+    Ok(Ok(total))
+}
+
+/// Value the measured lines at the bid and add the cash.
+///
+/// Each holding and the cash round down to cents before they
+/// are added. When any covered product is unknown, or the
+/// cash is, no value is stated.
+pub(crate) fn value(
+    assets: &[AssetLine],
+    cash: Result<Decimal, String>,
+    unvalued_wallets: u64,
+) -> Result<PortfolioLine, DeskError> {
+    let unknown = assets.iter().filter(|line| !line.is_measured()).count();
+
+    if unknown > 0 {
+        return Ok(PortfolioLine::Unknown {
+            reason: format!(
+                "{unknown} of {} covered products could not be measured",
+                assets.len()
+            ),
+        });
+    }
+
+    let cash = match cash {
+        Ok(cash) => cash,
+
+        Err(reason) => return Ok(PortfolioLine::Unknown { reason }),
+    };
+
+    let cash_cents = cash.floor_at(2).ok_or_else(overflow)?;
+
+    let mut holdings = Vec::with_capacity(assets.len());
+
+    let mut holdings_cents = 0_u128;
+
+    for line in assets {
+        if let AssetLine::Measured {
+            product,
+            total,
+            bid,
+            ..
+        } = line
+        {
+            let cents = Decimal::parse(total)
+                .zip(Decimal::parse(bid))
+                .and_then(|(total, bid)| total.checked_mul(bid))
+                .and_then(|value| value.floor_at(2))
+                .ok_or_else(overflow)?;
+
+            holdings_cents = holdings_cents.checked_add(cents).ok_or_else(overflow)?;
+
+            holdings.push(Valued {
+                product: product.clone(),
+
+                value_usd: usd(cents),
+            });
+        }
+    }
+
+    let net_cents = holdings_cents
+        .checked_add(cash_cents)
+        .ok_or_else(overflow)?;
+
+    Ok(PortfolioLine::Measured {
+        valuation: VALUE_AT.to_owned(),
+
+        cash: cash.text(),
+
+        cash_usd: usd(cash_cents),
+
+        holdings,
+
+        holdings_usd: usd(holdings_cents),
+
+        net_usd: usd(net_cents),
+
+        unvalued_wallets,
     })
 }
 

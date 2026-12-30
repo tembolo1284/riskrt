@@ -5,7 +5,9 @@
 //! byte for byte. Live cases are built from them here and sealed
 //! the way Pauli seals them.
 
-use riskrt_pauli::desk::{AssetLine, DeskError, Exposure, GrossLine, Refusal, assess};
+use riskrt_pauli::desk::{
+    AssetLine, DeskError, Exposure, GrossLine, PortfolioLine, Refusal, assess, assess_valued,
+};
 
 use serde_json::{Value, json};
 
@@ -88,6 +90,17 @@ impl Case {
 
     fn run(&self) -> Exposure {
         self.at(NOW_MS).unwrap()
+    }
+
+    /// The same assessment, asked for the portfolio value too.
+    fn valued(&self) -> Exposure {
+        assess_valued(
+            &seal(BALANCES_SCHEMA, &self.balances),
+            &seal(MARKS_SCHEMA, &self.marks),
+            &serde_json::to_vec(&self.policy).unwrap(),
+            NOW_MS,
+        )
+        .unwrap()
     }
 
     fn refusal(&self) -> DeskError {
@@ -1040,6 +1053,304 @@ fn an_exposure_file_must_follow_from_what_it_records() {
 
     // Pauli's files are not exposure files.
     assert!(Exposure::open(BALANCES.as_bytes()).is_err());
+}
+
+/// The value line of a valued summary: valuation, exact cash,
+/// cash, holdings and net in cents, each product's value, and
+/// the count of wallets left out.
+type Worth<'a> = (&'a str, &'a str, [&'a str; 3], Vec<(&'a str, &'a str)>, u64);
+
+fn value(exposure: &Exposure) -> Worth<'_> {
+    match exposure.portfolio.as_ref().unwrap() {
+        PortfolioLine::Measured {
+            valuation,
+            cash,
+            cash_usd,
+            holdings,
+            holdings_usd,
+            net_usd,
+            unvalued_wallets,
+        } => (
+            valuation,
+            cash,
+            [cash_usd, holdings_usd, net_usd],
+            holdings
+                .iter()
+                .map(|line| (line.product.as_str(), line.value_usd.as_str()))
+                .collect(),
+            *unvalued_wallets,
+        ),
+
+        PortfolioLine::Unknown { reason } => panic!("the value is unknown: {reason}"),
+    }
+}
+
+fn no_value(exposure: &Exposure) -> &str {
+    match exposure.portfolio.as_ref().unwrap() {
+        PortfolioLine::Unknown { reason } => reason,
+
+        PortfolioLine::Measured { .. } => panic!("the value is measured"),
+    }
+}
+
+#[test]
+fn the_value_is_stated_only_when_asked_for() {
+    let case = Case::fixture();
+
+    // The plain summary, and so the committed file, is unchanged.
+    assert_eq!(case.run().portfolio, None);
+    assert!(!EXPOSURE.contains("portfolio"));
+
+    let valued = case.valued();
+
+    assert!(valued.portfolio.as_ref().unwrap().is_measured());
+
+    // Everything else is the plain summary.
+    let mut plain = valued.clone();
+
+    plain.portfolio = None;
+
+    assert_eq!(plain, case.run());
+
+    // The valued file is sealed, opens again and is checked.
+    let text = valued.to_json().unwrap();
+
+    assert_eq!(Exposure::open(text.as_bytes()).unwrap(), valued);
+    assert!(valued.report().contains(
+        "  value    3975.75 USD at the bid: holdings 2700.00, cash 1275.75, 0 wallets not valued\n"
+    ));
+    assert!(!case.run().report().contains("  value  "));
+
+    // The line without amounts says whether a value is stated.
+    assert!(valued.counts().ends_with("0 outside, value measured"));
+    assert!(case.run().counts().ends_with("0 outside"));
+}
+
+#[test]
+fn holdings_are_valued_at_the_bid_and_rounded_down() {
+    // 0.015 BTC at 100000.00 and 0.3 ETH at 4000.00, with no SOL,
+    // beside 1275.75 USD. The exposure prices the same holdings
+    // at the ask and rounds up.
+    let exposure = Case::fixture().valued();
+
+    assert_eq!(
+        value(&exposure),
+        (
+            "bid",
+            "1275.75",
+            ["1275.75", "2700.00", "3975.75"],
+            vec![
+                ("BTC-USD", "1500.00"),
+                ("ETH-USD", "1200.00"),
+                ("SOL-USD", "0.00")
+            ],
+            0
+        )
+    );
+    assert_eq!(gross_usd(&exposure).0, "2700.02");
+
+    // Fractions of a cent are dropped from each holding and from
+    // the cash before they are added: 0.01234567 at 99999.99 is
+    // 1234.5668765433, 3.3333 at 3999.99 is 13333.166667, and the
+    // two cash wallets hold 10.019 and 0.009.
+    let mut case = Case::live();
+
+    case.balances["positions"][0]["total"] = json!("0.01234567");
+    case.balances["positions"][0]["available"] = json!("0.01234567");
+    case.balances["positions"][1]["total"] = json!("3.3333");
+    case.balances["positions"][1]["available"] = json!("3.2833");
+    case.marks["marks"][0]["bid"] = json!("99999.99");
+    case.marks["marks"][1]["bid"] = json!("3999.99");
+    case.balances["cash"][0]["total"] = json!("10.019");
+    case.balances["cash"][0]["available"] = json!("10.019");
+    case.balances["cash"][0]["held"] = json!("0");
+
+    let second = json!({
+        "account_hash": HASH,
+        "currency": "USD",
+        "total": "0.009",
+        "available": "0.009",
+        "held": "0",
+    });
+
+    case.balances["cash"].as_array_mut().unwrap().push(second);
+    case.count_one_more();
+
+    let exposure = case.valued();
+
+    assert_eq!(
+        value(&exposure),
+        (
+            "bid",
+            "10.028",
+            ["10.02", "14567.72", "14577.74"],
+            vec![
+                ("BTC-USD", "1234.56"),
+                ("ETH-USD", "13333.16"),
+                ("SOL-USD", "0.00")
+            ],
+            0
+        )
+    );
+
+    // A wallet outside the limits is counted, never valued.
+    case.add_wallet("DOGE", "1000", "1000", "0");
+
+    assert_eq!(value(&case.valued()).4, 1);
+    assert_eq!(value(&case.valued()).2, ["10.02", "14567.72", "14577.74"]);
+}
+
+#[test]
+fn no_value_is_stated_when_a_product_or_the_cash_is_unknown() {
+    // One product without a usable price.
+    let mut case = Case::live();
+
+    case.marks["marks"].as_array_mut().unwrap().remove(1);
+
+    let exposure = case.valued();
+
+    assert_eq!(
+        no_value(&exposure),
+        "1 of 3 covered products could not be measured"
+    );
+    assert!(!exposure.gross.is_measured());
+    assert!(exposure.counts().ends_with("0 outside, value unknown"));
+    assert_eq!(
+        Exposure::open(exposure.to_json().unwrap().as_bytes()).unwrap(),
+        exposure
+    );
+    assert!(
+        exposure
+            .report()
+            .contains("  value    UNKNOWN: 1 of 3 covered products could not be measured\n")
+    );
+
+    // The cash wallet is listed as unreadable instead of read.
+    let mut case = Case::live();
+
+    case.balances["cash"] = json!([]);
+    case.balances["unreadable_accounts"] = json!([{
+        "account_hash": HASH,
+        "currency": "USD",
+        "reason": "account is not ready",
+    }]);
+
+    let exposure = case.valued();
+
+    assert_eq!(
+        no_value(&exposure),
+        "the venue reports the USD wallet as not ready"
+    );
+    assert!(exposure.gross.is_measured());
+
+    case.balances["unreadable_accounts"][0]["reason"] = json!("venue timeout");
+
+    assert_eq!(
+        no_value(&case.valued()),
+        "pauli could not read the USD wallet"
+    );
+
+    // Cash in another currency is not converted.
+    let mut case = Case::live();
+
+    case.balances["cash_currency"] = json!("EUR");
+    case.balances["cash"][0]["currency"] = json!("EUR");
+
+    assert_eq!(no_value(&case.valued()), "cash is held in EUR, not USD");
+
+    // No cash wallet at all is a cash total of zero.
+    let mut case = Case::live();
+
+    case.balances["cash"] = json!([]);
+
+    let count = case.balances["accounts_observed"].as_u64().unwrap();
+
+    case.balances["accounts_observed"] = json!(count - 1);
+
+    assert_eq!(value(&case.valued()).1, "0");
+    assert_eq!(value(&case.valued()).2, ["0.00", "2700.00", "2700.00"]);
+}
+
+#[test]
+fn a_value_must_follow_from_what_the_file_records() {
+    let valued = body(&Case::fixture().valued().to_json().unwrap());
+
+    let reason = |edit: Edit| {
+        let mut body = valued.clone();
+
+        edit(&mut body);
+
+        let error = Exposure::open(&seal(EXPOSURE_SCHEMA, &body)).unwrap_err();
+
+        assert_eq!(error.refusal, Refusal::Document);
+
+        error.reason
+    };
+
+    let derived = "the value does not follow from the recorded quantities, bids and cash";
+
+    assert_eq!(
+        reason(|body| body["portfolio"]["net_usd"] = json!("3975.76")),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["holdings_usd"] = json!("2700.02")),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["holdings"][0]["value_usd"] = json!("1500.01")),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["holdings"][1]["product"] = json!("SOL-USD")),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["cash"] = json!("2275.75")),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["cash_usd"] = json!("1275.76")),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["unvalued_wallets"] = json!(1)),
+        derived
+    );
+
+    // A measured file cannot be relabelled unknown, and an
+    // unknown one needs a reason.
+    assert_eq!(
+        reason(|body| {
+            body["portfolio"] = json!({"status": "unknown", "reason": ""});
+        }),
+        "invalid portfolio line"
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["valuation"] = json!("ask")),
+        "unknown portfolio valuation"
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["cash"] = json!("1275.750")),
+        "invalid cash amount"
+    );
+    assert!(reason(|body| body["portfolio"]["pnl_usd"] = json!("1.00")).contains("layout"));
+
+    // A value cannot be claimed while a product is unknown.
+    let mut case = Case::live();
+
+    case.marks["marks"].as_array_mut().unwrap().remove(1);
+
+    let mut unknown = body(&case.valued().to_json().unwrap());
+
+    unknown["portfolio"] = valued["portfolio"].clone();
+
+    assert_eq!(
+        Exposure::open(&seal(EXPOSURE_SCHEMA, &unknown))
+            .unwrap_err()
+            .reason,
+        derived
+    );
 }
 
 #[cfg(unix)]

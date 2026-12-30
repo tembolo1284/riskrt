@@ -28,6 +28,7 @@ pub const SCHEMA: &str = "riskrt.desk-exposure.v1";
 pub(crate) const BASIS: &str = "pauli-desk-observation";
 pub(crate) const QUOTE: &str = "USD";
 pub(crate) const VALUATION: &str = "ask";
+pub(crate) const VALUE_AT: &str = "bid";
 
 const MAX_OUTSIDE: usize = 256;
 
@@ -66,6 +67,11 @@ pub struct Exposure {
     pub assets: Vec<AssetLine>,
 
     pub gross: GrossLine,
+
+    /// What the holdings and the cash are worth. Present only
+    /// when the summary was asked to state it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portfolio: Option<PortfolioLine>,
 
     /// Wallets that are not part of any number above.
     pub outside: Vec<Outside>,
@@ -219,6 +225,54 @@ impl GrossLine {
     }
 }
 
+/// What the measured holdings and the cash are worth.
+///
+/// A value, not an exposure: holdings are priced at the bid
+/// and every amount rounds down to cents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "lowercase", deny_unknown_fields)]
+pub enum PortfolioLine {
+    Measured {
+        /// Always `bid`: what long inventory would fetch.
+        valuation: String,
+
+        /// The cash wallets' total, exactly as the venue states it.
+        cash: String,
+
+        cash_usd: String,
+
+        /// One value per covered product, in the order of `assets`.
+        holdings: Vec<Valued>,
+
+        holdings_usd: String,
+
+        /// The holdings plus the cash.
+        net_usd: String,
+
+        /// The wallets listed in `outside`. No amount here
+        /// includes them.
+        unvalued_wallets: u64,
+    },
+
+    /// A covered product or the cash could not be measured,
+    /// so no value is stated.
+    Unknown { reason: String },
+}
+
+impl PortfolioLine {
+    pub const fn is_measured(&self) -> bool {
+        matches!(self, Self::Measured { .. })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Valued {
+    pub product: String,
+
+    pub value_usd: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Outside {
@@ -262,8 +316,16 @@ impl Exposure {
     pub fn counts(&self) -> String {
         let measured = self.assets.iter().filter(|line| line.is_measured()).count();
 
+        let value = match &self.portfolio {
+            Some(line) if line.is_measured() => ", value measured",
+
+            Some(_) => ", value unknown",
+
+            None => "",
+        };
+
         format!(
-            "{measured} measured, {} unknown, gross {}, {}, {} outside",
+            "{measured} measured, {} unknown, gross {}, {}, {} outside{value}",
             self.assets.len() - measured,
             if self.gross.is_measured() {
                 "measured"
@@ -340,6 +402,26 @@ impl Exposure {
             }
         }
 
+        match &self.portfolio {
+            Some(PortfolioLine::Measured {
+                valuation,
+                cash_usd,
+                holdings_usd,
+                net_usd,
+                unvalued_wallets,
+                ..
+            }) => out.push_str(&format!(
+                "  value    {net_usd} USD at the {valuation}: holdings {holdings_usd}, \
+                 cash {cash_usd}, {unvalued_wallets} wallets not valued\n"
+            )),
+
+            Some(PortfolioLine::Unknown { reason }) => {
+                out.push_str(&format!("  value    UNKNOWN: {reason}\n"));
+            }
+
+            None => {}
+        }
+
         for entry in &self.outside {
             out.push_str(&format!(
                 "  outside  {}: {}\n",
@@ -392,7 +474,50 @@ impl Exposure {
 
         self.check_lines()?;
 
-        self.check_outside()
+        self.check_outside()?;
+
+        self.check_portfolio()
+    }
+
+    /// Derive the value again from the recorded lines and cash
+    /// and require the same result.
+    fn check_portfolio(&self) -> Result<(), String> {
+        let Some(recorded) = &self.portfolio else {
+            return Ok(());
+        };
+
+        let cash = match recorded {
+            PortfolioLine::Measured {
+                valuation, cash, ..
+            } => {
+                if valuation != VALUE_AT {
+                    return Err("unknown portfolio valuation".to_owned());
+                }
+
+                Ok(Decimal::parse(cash)
+                    .filter(|value| value.text() == *cash)
+                    .ok_or("invalid cash amount")?)
+            }
+
+            PortfolioLine::Unknown { reason } => {
+                if reason.is_empty() || shown(reason, 200) != *reason {
+                    return Err("invalid portfolio line".to_owned());
+                }
+
+                Err(reason.clone())
+            }
+        };
+
+        let derived = exposure::value(&self.assets, cash, self.outside.len() as u64)
+            .map_err(|error| error.reason)?;
+
+        if derived != *recorded {
+            return Err(
+                "the value does not follow from the recorded quantities, bids and cash".to_owned(),
+            );
+        }
+
+        Ok(())
     }
 
     /// Derive every line again from what it records and

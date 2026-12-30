@@ -92,6 +92,15 @@ impl Decimal {
         Some(Self { atoms, scale })
     }
 
+    /// The exact product.
+    pub(crate) fn checked_mul(self, other: Self) -> Option<Self> {
+        let atoms = self.atoms.checked_mul(other.atoms)?;
+
+        let scale = self.scale.checked_add(other.scale)?;
+
+        Some(Self { atoms, scale })
+    }
+
     /// Exact comparison of `self` with `a + b`.
     pub(crate) fn is_sum_of(self, a: Self, b: Self) -> bool {
         let scale = self.scale.max(a.scale).max(b.scale);

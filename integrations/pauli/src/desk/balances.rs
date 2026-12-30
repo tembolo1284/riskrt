@@ -85,6 +85,11 @@ pub(crate) struct Balances {
 
     pub(crate) holdings: Vec<Holding>,
 
+    pub(crate) cash_currency: String,
+
+    /// The wallets of the cash currency.
+    pub(crate) cash: Vec<Holding>,
+
     /// Currencies of wallets Pauli could not read.
     pub(crate) unreadable: Vec<String>,
 
@@ -118,9 +123,11 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Balances, String> {
         return Err("invalid clock".to_owned());
     }
 
-    for wallet in &body.cash {
-        row(wallet, &body.cash_currency, true)?;
-    }
+    let cash = body
+        .cash
+        .iter()
+        .map(|wallet| row(wallet, &body.cash_currency, true))
+        .collect::<Result<Vec<_>, _>>()?;
 
     let holdings = body
         .positions
@@ -183,6 +190,10 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Balances, String> {
         observed_end_ms: body.observed_end_ms,
 
         holdings,
+
+        cash_currency: body.cash_currency,
+
+        cash,
 
         unreadable,
 

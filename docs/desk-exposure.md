@@ -102,6 +102,27 @@ text. Only BTC-USD, ETH-USD, SOL-USD, ADA-USD, XRP-USD and
 LINK-USD can be named. The version and checksum of the file
 that was used are recorded in every summary.
 
+## Portfolio Value
+
+Asked with `--portfolio`, the summary also states what the
+holdings and the cash are worth, under `portfolio`.
+
+- It is a value, not an exposure. Holdings are priced at the
+  bid, and each holding and the cash round down to cents
+  before they are added. The exposure never understates and
+  the value never overstates, so the two differ by design.
+- The cash is the total of the USD wallets, as the venue
+  states it. Cash in another currency is not converted.
+- The value is stated only when every covered product and
+  the cash are measured. Otherwise the line is unknown, with
+  the reason.
+- Wallets under `outside` are counted as `unvalued_wallets`.
+  No amount includes them, so the net is the worth of the
+  covered products and the cash, not of the whole account.
+- It states no cost and no profit or loss.
+- The section is off unless asked for. A reader written
+  before it existed refuses a file that carries it.
+
 ## Running
 
 From the riskrt repository root:
@@ -116,7 +137,8 @@ cargo run \
 ~~~
 
 Without `--watch` it publishes once. The lines it prints
-carry no amount.
+carry no amount. `--portfolio` goes directly after the
+limits file, before `--watch`.
 
 To check a file and print every number in it:
 
@@ -131,7 +153,8 @@ cargo run \
 
 `verify` accepts a file only when every number in it can be
 derived again from the quantities, marks and limits it
-records.
+records, and a portfolio value only when it follows from the
+recorded quantities, bids and cash.
 
 ## Validation
 

@@ -2,9 +2,13 @@
 //! directory.
 //!
 //! ~~~text
-//! desk_exposure publish SNAPSHOT_DIR POLICY_FILE [--watch SECONDS]
+//! desk_exposure publish SNAPSHOT_DIR POLICY_FILE [--portfolio] [--watch SECONDS]
 //! desk_exposure verify EXPOSURE_FILE [--counts-only]
 //! ~~~
+//!
+//! With `--portfolio` the file also states what the holdings
+//! and the cash are worth. A reader that predates that section
+//! refuses a file that carries it, so it is off unless asked for.
 //!
 //! `publish` reads the two files Pauli publishes for the desk,
 //!
@@ -34,7 +38,7 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use riskrt_pauli::desk::{Exposure, assess};
+use riskrt_pauli::desk::{Exposure, assess, assess_valued};
 
 const MARKER_FILE: &str = "DESK_SNAPSHOT";
 const MARKER_PREFIX: &str = "ferrumdesk-snapshot-v1";
@@ -50,22 +54,36 @@ const MAX_BYTES: u64 = 1024 * 1024;
 const MIN_WATCH_SECONDS: u64 = 5;
 const MAX_WATCH_SECONDS: u64 = 3_600;
 
+const PORTFOLIO: &str = "--portfolio";
+
 const USAGE: &str = "usage:
-  desk_exposure publish SNAPSHOT_DIR POLICY_FILE [--watch SECONDS]
+  desk_exposure publish SNAPSHOT_DIR POLICY_FILE [--portfolio] [--watch SECONDS]
   desk_exposure verify EXPOSURE_FILE [--counts-only]";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
 
-    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let mut arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+
+    // The one optional word of `publish`, directly after the policy file.
+    let valued = arguments.first() == Some(&"publish") && arguments.get(3) == Some(&PORTFOLIO);
+
+    if valued {
+        arguments.remove(3);
+    }
 
     let result = match arguments.as_slice() {
-        ["publish", directory, policy] => publish(Path::new(directory), Path::new(policy), None),
+        ["publish", directory, policy] => {
+            publish(Path::new(directory), Path::new(policy), valued, None)
+        }
 
         ["publish", directory, policy, "--watch", seconds] => match seconds.parse::<u64>() {
-            Ok(seconds) if (MIN_WATCH_SECONDS..=MAX_WATCH_SECONDS).contains(&seconds) => {
-                publish(Path::new(directory), Path::new(policy), Some(seconds))
-            }
+            Ok(seconds) if (MIN_WATCH_SECONDS..=MAX_WATCH_SECONDS).contains(&seconds) => publish(
+                Path::new(directory),
+                Path::new(policy),
+                valued,
+                Some(seconds),
+            ),
 
             _ => Err(format!(
                 "--watch takes {MIN_WATCH_SECONDS} to {MAX_WATCH_SECONDS} seconds"
@@ -90,11 +108,16 @@ fn main() -> ExitCode {
     }
 }
 
-fn publish(directory: &Path, policy: &Path, watch: Option<u64>) -> Result<(), String> {
+fn publish(
+    directory: &Path,
+    policy: &Path,
+    valued: bool,
+    watch: Option<u64>,
+) -> Result<(), String> {
     policy_is_outside(directory, policy)?;
 
     let Some(seconds) = watch else {
-        let (path, exposure) = cycle(directory, policy)?;
+        let (path, exposure) = cycle(directory, policy, valued)?;
 
         println!("{} {}: {}", now_ms(), path.display(), exposure.counts());
 
@@ -102,7 +125,7 @@ fn publish(directory: &Path, policy: &Path, watch: Option<u64>) -> Result<(), St
     };
 
     loop {
-        match cycle(directory, policy) {
+        match cycle(directory, policy, valued) {
             Ok((path, exposure)) => {
                 println!("{} {}: {}", now_ms(), path.display(), exposure.counts());
             }
@@ -117,7 +140,7 @@ fn publish(directory: &Path, policy: &Path, watch: Option<u64>) -> Result<(), St
 }
 
 /// Read the evidence, assess it and publish one file.
-fn cycle(directory: &Path, policy: &Path) -> Result<(PathBuf, Exposure), String> {
+fn cycle(directory: &Path, policy: &Path, valued: bool) -> Result<(PathBuf, Exposure), String> {
     let marker = marker(directory)?;
 
     let balances = read(&directory.join(BALANCES))?;
@@ -126,8 +149,13 @@ fn cycle(directory: &Path, policy: &Path) -> Result<(PathBuf, Exposure), String>
 
     let policy = read(policy)?;
 
-    let exposure =
-        assess(&balances, &marks, &policy, now_ms()).map_err(|error| error.to_string())?;
+    let assessed = if valued {
+        assess_valued(&balances, &marks, &policy, now_ms())
+    } else {
+        assess(&balances, &marks, &policy, now_ms())
+    };
+
+    let exposure = assessed.map_err(|error| error.to_string())?;
 
     let expected = match marker {
         Marker::Live => "live",

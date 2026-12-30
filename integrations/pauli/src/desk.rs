@@ -18,6 +18,11 @@
 //! Every amount stays an exact integer or decimal text.
 //! Quantities round up to lots, marks round up to ticks and
 //! values round up to cents, as riskrt-crypto requires.
+//!
+//! When asked, the summary also states what the holdings and
+//! the cash are worth. That value is priced at the bid and
+//! rounds down to cents, so the exposure never understates
+//! and the value never overstates.
 
 mod balances;
 mod decimal;
@@ -31,10 +36,11 @@ use std::error::Error;
 use std::fmt;
 
 pub use document::{
-    AssetLine, Exposure, GrossLine, InputRef, Inputs, Outside, PolicyRef, SCHEMA, UnitsRef,
+    AssetLine, Exposure, GrossLine, InputRef, Inputs, Outside, PolicyRef, PortfolioLine, SCHEMA,
+    UnitsRef, Valued,
 };
 
-pub use exposure::{FINE_UNITS, UNITS, assess, units};
+pub use exposure::{FINE_UNITS, UNITS, assess, assess_valued, units};
 
 pub use policy::POLICY_SCHEMA;
 
