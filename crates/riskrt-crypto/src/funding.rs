@@ -277,3 +277,6 @@ pub fn recover(
     }
     Ok(r)
 }
+
+#[cfg(unix)]
+pub mod durable;

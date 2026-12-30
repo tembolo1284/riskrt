@@ -13,7 +13,7 @@ fn private(path: &Path) -> Result<()> {
 }
 
 // Resolve only the parent. Never follow a symlink in the last component.
-pub(super) fn target(path: &Path, create: bool) -> Result<PathBuf> {
+pub(crate) fn target(path: &Path, create: bool) -> Result<PathBuf> {
     let path = path.components().collect::<PathBuf>();
     if !create {
         private(&path)?;
@@ -31,7 +31,7 @@ pub(super) fn target(path: &Path, create: bool) -> Result<PathBuf> {
     }
 }
 
-pub(super) fn initialize(root: &Path) -> Result<()> {
+pub(crate) fn initialize(root: &Path) -> Result<()> {
     DirBuilder::new().mode(0o700).create(root)?;
     File::open(root.parent().ok_or(Error::UnsafePath)?)?.sync_all()?;
     private(root)
@@ -45,7 +45,7 @@ fn stamp(path: &Path) -> Result<(i64, i64)> {
     Ok((m.ctime(), m.ctime_nsec()))
 }
 
-pub(super) struct Stream {
+pub(crate) struct Stream {
     path: PathBuf,
     journal: FrameJournal,
     stamp: (i64, i64),

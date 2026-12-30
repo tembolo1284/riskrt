@@ -9,7 +9,7 @@ mod codec;
 mod files;
 mod header;
 pub mod packages;
-mod stream;
+pub(crate) mod stream;
 
 pub use checkpoint::Checkpoint;
 use files::Files;

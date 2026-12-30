@@ -878,8 +878,13 @@ Financial posting remains open.
 #### Batch 4, settled paper funding
 
 See [funding evidence](funding-evidence.md) for independent payment and
-cash reconciliation, exact signed atoms and full-window recovery. Next
-retain funding identities across overlapping windows before posting.
+cash reconciliation, exact signed atoms and full-window recovery.
+
+#### Batch 5, durable paper funding registry
+
+Builds on 007daf1. See [funding evidence](funding-evidence.md) for
+cross-window deduplication, dual journals and restart checks. Next
+bind authenticated source records and correction policy before posting.
 
 Gate 4 remains open. The remaining settlement objectives follow.
 

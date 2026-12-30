@@ -34,9 +34,47 @@ Retain the full R11F1 checkpoint independently at a trusted cut. Recovery
 requires the two original statements and compares all normalized records,
 metadata and totals exactly. Ordering and identical retries may differ.
 A regenerated checkpoint cannot establish freshness. A complete shorter
-history cannot prove the original cut. Keep overlapping windows separate
-until a durable cross-window registry can check their common events.
+history cannot prove the original cut. Use the Batch 5 registry for overlaps.
 
 This pure review has no journal writer, venue transport, wallet posting,
 collateral update, hold release or approval path. Phase 7 remains a forecast.
 Actual source authentication, corrections and financial posting remain open.
+
+## Phase 11 Batch 5
+
+On Unix, funding::durable::Store indexes one synthetic series. Keep its
+nonzero history ID, original first Cut and highest confirmed unique event
+count independently. Use a single trusted owner, private local storage
+with working file locks and fsync, and disjoint new directories. Retain
+the copy separately. Different paths cannot guarantee physical isolation.
+
+Create once. The first window must match the first Cut. Later reviews
+must preserve venue, account, portfolio, contract, interval and source
+bindings. Each window passes Batch 4 reconciliation. For a duplicate,
+compare the entire payment and cash reference. Every new endpoint must
+extend the contiguous series. Neither feed can reuse IDs across endpoints.
+Reject conflicts, gaps, corrections and overflow before any append.
+Ingest returns the number of newly recognized endpoints. View reports
+gross debits and credits and signed net USD atoms. Never add view totals
+from overlapping windows. The 65536-event limit requires separate planning
+for rotation. Batch 4 limits still apply per input.
+
+Each extension records a summary followed by chunks of up to eight new
+movements. The files events.bin and retained.bin have different
+magic values and the existing sequenced CRC frames. Compare every frame,
+rebuild both ID indexes, and recompute every summary during recovery.
+Retain the count after each success. An exact retry writes no frames.
+A fully persisted extension may survive a lost reply. Recover with the
+trusted minimum before redelivery. A partial write poisons the handle.
+On disagreement preserve both histories and stop. Never trim either
+file, repair from the other alone or lower the external minimum.
+
+The files capture normalized economic evidence only. Retain original
+source statements separately. Neither CRC nor a minimum count detects
+a coordinated same-length rewrite of both copies. Trusted external
+evidence is still required. No wallet, collateral, approval or venue
+operation follows. This is local deduplication within one history.
+
+Use the funding_registry example with create, extend and retry in separate
+processes under the same fresh directory. The fixture adds 3, 1 and 0
+events. Four distinct periods leave a net credit of one USD atom.
