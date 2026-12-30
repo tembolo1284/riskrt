@@ -1119,3 +1119,6 @@ fn terminal_monitored_refund_needs_fresh_clean_review() {
         assert_eq!(w.terminal_receipt(t + 2).unwrap(), Some(x));
     }
 }
+
+#[path = "fill_process/hedge_fees.rs"]
+mod hedge_fees;

@@ -1,4 +1,5 @@
-//! Settled USD fees on the original linear order. No posting or release.
+//! Read-only fee reconciliation for terminal paper orders.
+mod paired;
 use super::super::codec::{asset, put, text};
 use super::{Config, Issuer, LegEnd, MAX_FILLS_PER_LEG, PairFill, Role, hedge::SEC};
 use crate::{
@@ -6,6 +7,7 @@ use crate::{
     funding::{State, difference},
     ledger::exact_quote_atoms,
 };
+pub use paired::{Combined, Market, OrderCut};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -21,8 +23,8 @@ pub struct Cut {
     pub end: LegEnd,
 }
 #[derive(Clone, Debug)]
-pub struct Statement<T> {
-    pub cut: Cut,
+pub struct Statement<T, C = Cut> {
+    pub cut: C,
     pub source: u64,
     pub currency: String,
     pub scale: u32,
@@ -46,11 +48,11 @@ pub struct Cash {
     pub atoms: i128,
 }
 #[derive(Clone, Copy)]
-pub struct Evidence<'a> {
+pub struct Evidence<'a, C = Cut> {
     /// Independent expected sources in fee, cash order.
     pub sources: [u64; 2],
-    pub fees: &'a Statement<Fee>,
-    pub cash: &'a Statement<Cash>,
+    pub fees: &'a Statement<Fee, C>,
+    pub cash: &'a Statement<Cash, C>,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Report {
@@ -96,8 +98,8 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 type Result<T> = std::result::Result<T, Error>;
 
-fn index<T: Eq>(
-    s: &Statement<T>,
+fn index<T: Eq, C>(
+    s: &Statement<T, C>,
     source: u64,
     key: impl Fn(&T) -> u64,
 ) -> Result<BTreeMap<u64, &T>> {
@@ -189,74 +191,87 @@ impl Issuer {
         {
             return Err(Error::Binding);
         }
-        let fees = index(x.fees, fs, |f| f.fill.match_id)?;
-        let cash = index(x.cash, cs, |m| m.match_id)?;
-        if fees.len() != fills.len() || cash.len() != fills.len() {
-            return Err(Error::Coverage);
-        }
-        let (mut ids, mut refs) = (BTreeSet::new(), BTreeSet::new());
-        let mut rows = Vec::with_capacity(fills.len());
-        let (mut notional, mut debit, mut credit) = (0u128, 0u128, 0u128);
-        let u = c.contract.units;
-        let mut pin = header(c, x.sources, fills.len());
-        for &f in fills {
-            let k = &f.match_id;
-            let (Some(&&a), Some(&&b)) = (fees.get(k), cash.get(k)) else {
-                return Err(Error::Coverage);
-            };
-            if a.id == 0 || b.id == 0 || !ids.insert(a.id) || !refs.insert(b.id) {
-                return Err(Error::Identity);
-            }
-            if a.fill != f
-                || b.fee_id != a.id
-                || b.atoms != a.atoms
-                || c.contract
-                    .kind
-                    .expires_at()
-                    .is_some_and(|v| f.timestamp_ns / SEC >= v)
-            {
-                return Err(Error::Mismatch);
-            }
-            let q = exact_quote_atoms(f.qty, f.ticks, u).map_err(|_| Error::Overflow)?;
-            notional = notional.checked_add(q).ok_or(Error::Overflow)?;
-            let side = if a.atoms < 0 { &mut debit } else { &mut credit };
-            *side = side
-                .checked_add(a.atoms.unsigned_abs())
-                .ok_or(Error::Overflow)?;
-            put!(
-                pin,
-                f.order_id,
-                f.match_id,
-                f.qty,
-                f.ticks,
-                f.leaves,
-                f.timestamp_ns,
-                u8::from(f.taker),
-                q,
-                a.id,
-                b.id,
-                a.atoms
-            );
-            rows.push((a, b));
-        }
-        if notional != t.exposure.linear.quote_atoms
-            || [(x.fees.debit, x.fees.credit), (x.cash.debit, x.cash.credit)]
-                != [(debit, credit); 2]
-        {
-            return Err(Error::Totals);
-        }
-        let net = difference(credit, debit).map_err(|_| Error::Overflow)?;
-        put!(pin, notional, debit, credit, net);
+        let r = price(
+            &x,
+            fills,
+            c.contract.units,
+            c.contract.kind.expires_at(),
+            t.exposure.linear.quote_atoms,
+            header(c, x.sources, fills.len()),
+        )?;
         self.current(now)?;
-        Ok(Report {
-            notional,
-            debit,
-            credit,
-            net,
-            rows,
-            pin,
-        })
+        Ok(r)
     }
+}
+fn price<C>(
+    x: &Evidence<'_, C>,
+    fills: &[PairFill],
+    u: crate::Units,
+    expiry: Option<u64>,
+    quote: u128,
+    mut pin: Vec<u8>,
+) -> Result<Report> {
+    let [fs, cs] = x.sources;
+    let fees = index(x.fees, fs, |f| f.fill.match_id)?;
+    let cash = index(x.cash, cs, |m| m.match_id)?;
+    if fees.len() != fills.len() || cash.len() != fills.len() {
+        return Err(Error::Coverage);
+    }
+    let (mut ids, mut refs) = (BTreeSet::new(), BTreeSet::new());
+    let mut rows = Vec::with_capacity(fills.len());
+    let (mut notional, mut debit, mut credit) = (0u128, 0u128, 0u128);
+    for &f in fills {
+        let k = &f.match_id;
+        let (Some(&&a), Some(&&b)) = (fees.get(k), cash.get(k)) else {
+            return Err(Error::Coverage);
+        };
+        if a.id == 0 || b.id == 0 || !ids.insert(a.id) || !refs.insert(b.id) {
+            return Err(Error::Identity);
+        }
+        if a.fill != f
+            || b.fee_id != a.id
+            || b.atoms != a.atoms
+            || expiry.is_some_and(|v| f.timestamp_ns / SEC >= v)
+        {
+            return Err(Error::Mismatch);
+        }
+        let q = exact_quote_atoms(f.qty, f.ticks, u).map_err(|_| Error::Overflow)?;
+        notional = notional.checked_add(q).ok_or(Error::Overflow)?;
+        let side = if a.atoms < 0 { &mut debit } else { &mut credit };
+        *side = side
+            .checked_add(a.atoms.unsigned_abs())
+            .ok_or(Error::Overflow)?;
+        put!(
+            pin,
+            f.order_id,
+            f.match_id,
+            f.qty,
+            f.ticks,
+            f.leaves,
+            f.timestamp_ns,
+            u8::from(f.taker),
+            q,
+            a.id,
+            b.id,
+            a.atoms
+        );
+        rows.push((a, b));
+    }
+    if notional != quote
+        || [(x.fees.debit, x.fees.credit), (x.cash.debit, x.cash.credit)] != [(debit, credit); 2]
+    {
+        return Err(Error::Totals);
+    }
+    let net = difference(credit, debit).map_err(|_| Error::Overflow)?;
+    put!(pin, notional, debit, credit, net);
+    Ok(Report {
+        notional,
+        debit,
+        credit,
+        net,
+        rows,
+        pin,
+    })
 }
 impl Config {
     /// Rebuild from all three package journals in read-only mode.

@@ -905,7 +905,13 @@ Amendment, resumption and real source onboarding remain open.
 
 On de32d76, compare settled fee and cash rows with each original linear
 fill. See [package consumption](package-consumption.md). Review only.
-Next cover separate hedge fills and cross-order identity checks.
+
+#### Batch 10, original and hedge execution fees
+
+On 6a8d48a, reconcile both execution histories against settled USD18
+fees and cash. Reject reused payment identities across the orders and
+verify the combined checkpoint on restart. The hold stays frozen.
+Next address duplicate payments across packages before any posting.
 
 Gate 4 remains open. The remaining settlement objectives follow.
 

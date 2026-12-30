@@ -304,3 +304,29 @@ process restart, changed references, overflow and torn journals.
 
 No spot fees, hedge fees, funding, P&L, position changes, cash posting,
 hold release or trading authority. A frozen package stays frozen.
+
+## Phase 11 Batch 10
+
+Issuer::hedged_fees reviews a terminal paper package with one filled
+or partially filled original order, the opposite original leg unused
+and one terminal completion hedge. Either market can be the hedge.
+Use Unix seconds. Authenticate both feeds and pin the same distinct
+source IDs for both orders. Each OrderCut names the scope, market and
+units, approval, signed order quantity, terminal sequence and LegEnd
+for that order. Use spot lots or linear contracts as applicable.
+
+Apply the Batch 9 row rules separately to each history. Match IDs
+are order-local. A fee ID or cash movement ID can occur on only one
+order within its feed. Include explicit zeros for free fills. A hedge
+with no fills needs two empty settled statements with zero totals.
+Check both notionals independently and add gross debits and credits
+with checked arithmetic before computing the combined signed net.
+
+Retain the R11H1 bytes independently with the configuration, source
+pins and statements. They bind the unused leg digest, hedge attempt,
+acknowledgement reference if any, timestamps, both length-prefixed
+R11O1 reports in original then hedge order, and totals. Use
+Config::replay_hedged_fees to rebuild from all three journals read-only.
+The Batch 9 R11L1 format is unchanged. This review neither authenticates
+sources nor deduplicates across packages. It posts no cash, releases
+no hold and grants no trading authority.
