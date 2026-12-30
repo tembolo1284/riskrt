@@ -1,7 +1,11 @@
 #![cfg(unix)]
+#[path = "intake/decision.rs"]
+mod decision;
 #[path = "intake/review.rs"]
 mod review;
 mod support;
+#[path = "support/verdict.rs"]
+mod verdict;
 use ed25519_dalek::{Signer, SigningKey};
 use riskrt_funding::{Delivery, Error, Registry, Signed, Trust};
 use std::{

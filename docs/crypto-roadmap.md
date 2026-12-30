@@ -893,8 +893,13 @@ recheck retained evidence against recovered events. See [funding evidence](fundi
 #### Batch 7, durable suspension of disputed signed funding
 
 Retain the first dispute across restarts. Freeze the signed paper history
-without changing accepted movements. Review resolution and real source
-onboarding remain open.
+without changing accepted movements.
+
+#### Batch 8, independent review of signed paper funding
+
+A third pinned signer can uphold the accepted history and close a dispute.
+See [funding evidence](funding-evidence.md). The history stays frozen.
+Amendment, resumption and real source onboarding remain open.
 
 Gate 4 remains open. The remaining settlement objectives follow.
 

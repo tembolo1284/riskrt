@@ -104,6 +104,12 @@ pub struct Totals {
     pub net: i128,
 }
 
+/// Opaque claims only. The funding adapter must verify reviewer authority.
+pub struct ReviewPolicy {
+    pub reviewer: [u8; 32],
+    pub decision: Option<[u8; 80]>,
+}
+
 pub struct Store {
     series: Series,
     files: Pair,
@@ -139,11 +145,32 @@ impl Store {
         pin: Option<(usize, u64)>,
         dispute: Option<[u8; 128]>,
     ) -> Result<Self> {
+        Self::open_signed(root, retained, series, keys, pin, dispute, None)
+    }
+    pub fn open_signed(
+        root: &Path,
+        retained: &Path,
+        series: Series,
+        keys: [[u8; 32]; 2],
+        pin: Option<(usize, u64)>,
+        dispute: Option<[u8; 128]>,
+        policy: Option<ReviewPolicy>,
+    ) -> Result<Self> {
         if pin.is_none() && dispute.is_some() {
             return Err(Failure::Rollback);
         }
-        let mut header = b"R11G1".to_vec();
+        let mut header = if policy.is_some() {
+            b"R11G2".to_vec()
+        } else {
+            b"R11G1".to_vec()
+        };
         header.extend(keys.into_iter().flatten());
+        if let Some(p) = &policy {
+            if keys.contains(&p.reviewer) || (p.decision.is_some() && dispute.is_none()) {
+                return Err(Failure::Diverged);
+            }
+            header.extend(p.reviewer);
+        }
         header.extend(series.header()?.bytes());
         let mut s = Self::load(root, retained, series, pin, Some(&header))?;
         s.guard = Some(review::Guard::open(
@@ -153,6 +180,7 @@ impl Store {
             pin.is_none(),
             s.totals,
             dispute,
+            policy,
         )?);
         s.view()?;
         Ok(s)
@@ -174,6 +202,19 @@ impl Store {
         self.files.check(false)?;
         self.failed = false;
         Ok(())
+    }
+
+    /// Store one external decision claim. Never remove the stop.
+    pub fn record_claim(&mut self, seal: [u8; 80]) -> Result<bool> {
+        if !self.suspended()? {
+            return Err(Failure::Diverged);
+        }
+        let g = self.guard.as_mut().ok_or(Failure::Diverged)?;
+        self.failed = true;
+        let added = g.decide(seal)?;
+        self.files.check(false)?;
+        self.failed = false;
+        Ok(added)
     }
 
     fn load(

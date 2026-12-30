@@ -1,6 +1,8 @@
 //! Signed, offline evidence for one paper funding history.
 #![cfg(unix)]
+mod decision;
 mod wire;
+pub use decision::{Case, Evidence};
 use ed25519_dalek::{Signature, VerifyingKey};
 use riskrt_crypto::funding::{
     self, Cut, Movement, Payment, Statement,
@@ -18,6 +20,7 @@ pub enum Error {
     Format,
     ManualReview,
     Archive,
+    Decision,
     Registry(Failure),
 }
 impl From<Failure> for Error {
@@ -56,24 +59,26 @@ pub struct Trust {
     series: Series,
     funding: VerifyingKey,
     cash: VerifyingKey,
+    reviewer: Option<VerifyingKey>,
 }
 impl Trust {
-    pub fn new(series: Series, funding: [u8; 32], cash: [u8; 32]) -> Result<Self> {
-        fn key(bytes: [u8; 32]) -> Result<VerifyingKey> {
-            let k = VerifyingKey::from_bytes(&bytes).map_err(|_| Error::Trust)?;
-            let point = k.to_edwards();
-            if k.is_weak() || !point.is_torsion_free() || point.compress().to_bytes() != bytes {
-                return Err(Error::Trust);
-            }
-            Ok(k)
+    fn key(bytes: [u8; 32]) -> Result<VerifyingKey> {
+        let k = VerifyingKey::from_bytes(&bytes).map_err(|_| Error::Trust)?;
+        let point = k.to_edwards();
+        if k.is_weak() || !point.is_torsion_free() || point.compress().to_bytes() != bytes {
+            return Err(Error::Trust);
         }
+        Ok(k)
+    }
+    pub fn new(series: Series, funding: [u8; 32], cash: [u8; 32]) -> Result<Self> {
         if funding == cash {
             return Err(Error::Trust);
         }
         Ok(Self {
             series,
-            funding: key(funding)?,
-            cash: key(cash)?,
+            funding: Self::key(funding)?,
+            cash: Self::key(cash)?,
+            reviewer: None,
         })
     }
     fn keys(&self) -> [[u8; 32]; 2] {
@@ -132,7 +137,7 @@ pub struct Registry {
 }
 impl Registry {
     pub fn create(a: &Path, b: &Path, trust: Trust) -> Result<Self> {
-        let store = Store::guarded(a, b, trust.series.clone(), trust.keys(), None, None)?;
+        let store = trust.open(a, b, None, None, None)?;
         Ok(Self { trust, store })
     }
     pub fn view(&self) -> Result<Totals> {
@@ -182,7 +187,7 @@ impl Registry {
         archive: &[Delivery<'_>],
         dispute: Delivery<'_>,
     ) -> Result<Self> {
-        Self::restore(a, b, trust, count, now, archive, Some(dispute))
+        Self::restore(a, b, trust, count, now, archive, Some((dispute, None)))
     }
 
     fn restore(
@@ -192,18 +197,21 @@ impl Registry {
         minimum: usize,
         now: u64,
         archive: &[Delivery<'_>],
-        dispute: Option<Delivery<'_>>,
+        dispute: Option<(Delivery<'_>, Option<[u8; 80]>)>,
     ) -> Result<Self> {
         if archive.len() > LIMIT {
             return Err(Error::Archive);
         }
-        let store = Store::guarded(
+        let (dispute, decision) = match dispute {
+            Some((d, s)) => (Some(d), s),
+            None => (None, None),
+        };
+        let store = trust.open(
             a,
             b,
-            trust.series.clone(),
-            trust.keys(),
             Some((minimum, now)),
             dispute.map(Delivery::signatures),
+            decision,
         )?;
         let first = &trust.series.first.window;
         let mut end = first.after;

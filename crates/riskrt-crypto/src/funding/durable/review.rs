@@ -7,6 +7,7 @@ pub(super) struct Guard {
     primary: Stream,
     copy: Stream,
     stopped: bool,
+    policy: Option<super::ReviewPolicy>,
 }
 
 fn record(t: Totals, id: [u8; 128]) -> Vec<u8> {
@@ -23,11 +24,22 @@ impl Guard {
         create: bool,
         t: Totals,
         expected: Option<[u8; 128]>,
+        policy: Option<super::ReviewPolicy>,
     ) -> Result<Self> {
         let mut primary = Stream::open(a.join("review.bin"), b"R11RP001", header, create, true)?;
         let mut copy = Stream::open(b.join("review.bin"), b"R11RC001", header, create, true)?;
         let row = primary.read(b'R')?;
-        if row != copy.read(b'R')? || primary.read(b'R')?.is_some() || copy.read(b'R')?.is_some() {
+        if row != copy.read(b'R')? {
+            return Err(Failure::Diverged);
+        }
+        let seal = policy.as_ref().and_then(|p| p.decision);
+        let bytes = seal.as_ref().map(|v| v.as_slice());
+        if (seal.is_some() && expected.is_none())
+            || primary.read(b'D')?.as_deref() != bytes
+            || copy.read(b'D')?.as_deref() != bytes
+            || primary.read(b'D')?.is_some()
+            || copy.read(b'D')?.is_some()
+        {
             return Err(Failure::Diverged);
         }
         primary.check(true)?;
@@ -43,6 +55,7 @@ impl Guard {
             primary,
             copy,
             stopped: expected.is_some(),
+            policy,
         })
     }
     pub fn check(&self) -> Result<()> {
@@ -60,5 +73,20 @@ impl Guard {
         self.check()?;
         self.stopped = true;
         Ok(())
+    }
+    pub fn decide(&mut self, seal: [u8; 80]) -> Result<bool> {
+        let p = self.policy.as_mut().ok_or(Failure::Diverged)?;
+        if let Some(old) = p.decision {
+            return if old == seal {
+                Ok(false)
+            } else {
+                Err(Failure::Diverged)
+            };
+        }
+        self.primary.append(b'D', &seal)?;
+        self.copy.append(b'D', &seal)?;
+        p.decision = Some(seal);
+        self.check()?;
+        Ok(true)
     }
 }

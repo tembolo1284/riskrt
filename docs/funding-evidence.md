@@ -168,3 +168,45 @@ Keep incomplete or divergent histories offline for investigation.
 For a synthetic restart run signed create, then review stop and review
 recover in separate processes on the same directory. The fault action
 requires a disposable second fixture and a Linux file size limit.
+
+## Phase 11 Batch 8
+
+Use Trust::with_reviewer before creation for R11G2. Pin a distinct third
+Ed25519 public key independently of the delivery and decision. Establish
+reviewer independence externally. Use fresh private directories and a
+unique history ID. R11G1 stays readable with its original two keys.
+No in-place upgrade or reviewer substitution is supported.
+
+After a stop, retain the accepted count, ordered signed extensions, first
+dispute and a nonzero u128 ticket independently. Open Case with that
+evidence and no prior decision only for a pending case. The reviewer
+checks the original records and independently reconstructs the message.
+The only decision upholds the accepted history and rejects the disputed
+replacement. The history remains frozen even after closure.
+
+### Signing bytes
+
+Use ASCII R11D1 uphold-and-close followed by one NUL, the ticket and a
+32-byte SHA-256 digest. Encode integers big-endian. The ticket and
+history are u128. The digest covers these fields in order.
+
+1. History, then the raw funding, cash and reviewer keys, 32 bytes each.
+2. First after, first through, accepted count, accepted through and
+   extension count, all u64.
+3. Gross debit and credit as u128, then net as two's complement i128.
+4. Ordered extensions followed by the original disputed delivery.
+   For each delivery include funding then cash. Each contributes its
+   u64 byte length, exact statement bytes and 64-byte signature.
+
+Retain the detached reviewer signature externally before calling uphold.
+Each review journal appends one D frame with ticket and signature after
+the original R frame. Exact retries write nothing. For closed replay pass
+the retained signature to Case::open. It rechecks both sources, the
+dispute, the two journals and the reviewer signature. Raw storage claims
+alone establish no authority.
+
+Never drop an external decision pin to recover an earlier state. A
+coordinated rollback of both copies requires independent evidence to
+detect. If a write is uncertain preserve all evidence, keep the history
+offline and investigate. No automatic recovery from a partial decision,
+cash adjustment, hold release, posting or execution is authorized.
