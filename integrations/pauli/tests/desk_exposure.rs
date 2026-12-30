@@ -6,7 +6,8 @@
 //! the way Pauli seals them.
 
 use riskrt_pauli::desk::{
-    AssetLine, DeskError, Exposure, GrossLine, PortfolioLine, Refusal, assess, assess_valued,
+    AssetLine, DeskError, Exposure, GrossLine, ParCash, PortfolioLine, Refusal, assess,
+    assess_valued,
 };
 
 use serde_json::{Value, json};
@@ -1070,6 +1071,7 @@ fn value(exposure: &Exposure) -> Worth<'_> {
             holdings_usd,
             net_usd,
             unvalued_wallets,
+            ..
         } => (
             valuation,
             cash,
@@ -1350,6 +1352,277 @@ fn a_value_must_follow_from_what_the_file_records() {
             .unwrap_err()
             .reason,
         derived
+    );
+}
+
+/// The wallets counted as cash at par, and their sum.
+fn par(exposure: &Exposure) -> (Vec<(&str, &str, &str)>, Option<&str>) {
+    match exposure.portfolio.as_ref().unwrap() {
+        PortfolioLine::Measured {
+            par_cash,
+            par_cash_usd,
+            ..
+        } => (
+            par_cash
+                .iter()
+                .map(|entry: &ParCash| {
+                    (
+                        entry.currency.as_str(),
+                        entry.total.as_str(),
+                        entry.value_usd.as_str(),
+                    )
+                })
+                .collect(),
+            par_cash_usd.as_deref(),
+        ),
+
+        PortfolioLine::Unknown { reason } => panic!("the value is unknown: {reason}"),
+    }
+}
+
+#[test]
+fn a_wallet_the_limits_file_counts_as_cash_is_valued_at_one_dollar() {
+    // 350.019 USDC beside the fixture's 0.015 BTC, 0.3 ETH and
+    // 1275.75 USD. Nothing prices USDC, so it is outside.
+    let mut case = Case::live();
+
+    case.add_wallet("USDC", "350.019", "350.019", "0");
+
+    let undeclared = case.valued();
+
+    assert_eq!(par(&undeclared), (vec![], None));
+    assert_eq!(value(&undeclared).2, ["1275.75", "2700.00", "3975.75"]);
+    assert_eq!(value(&undeclared).4, 1);
+    assert!(!undeclared.to_json().unwrap().contains("par_cash"));
+
+    // The limits file says to count it as cash. It is valued at
+    // one dollar a unit, rounded down, and joins the net.
+    case.policy["cash_at_par"] = json!(["USDC"]);
+
+    let declared = case.valued();
+
+    assert_eq!(
+        par(&declared),
+        (vec![("USDC", "350.019", "350.01")], Some("350.01"))
+    );
+    assert_eq!(value(&declared).2, ["1275.75", "2700.00", "4325.76"]);
+    assert_eq!(value(&declared).4, 0);
+    assert!(declared.report().contains(
+        "  value    4325.76 USD at the bid: holdings 2700.00, cash 1275.75, \
+         cash at par 350.01, 0 wallets not valued\n"
+    ));
+
+    // It changes no exposure. The wallet stays outside every
+    // limit, and only the recorded policy differs.
+    assert_eq!(outside(&declared), [("USDC", "not modelled by riskrt")]);
+    assert_eq!(declared.assets, undeclared.assets);
+    assert_eq!(declared.gross, undeclared.gross);
+    assert_ne!(declared.policy, undeclared.policy);
+    assert_eq!(case.run().portfolio, None);
+
+    // The file opens again and is checked.
+    assert_eq!(
+        Exposure::open(declared.to_json().unwrap().as_bytes()).unwrap(),
+        declared
+    );
+
+    // Another wallet outside is still counted and not valued.
+    case.add_wallet("DOGE", "1000", "1000", "0");
+
+    assert_eq!(value(&case.valued()).4, 1);
+    assert_eq!(value(&case.valued()).2, ["1275.75", "2700.00", "4325.76"]);
+
+    // Two wallets of the currency are summed first, and a named
+    // currency with no wallet counts as nothing.
+    let mut case = Case::live();
+
+    case.policy["cash_at_par"] = json!(["USDT", "USDC"]);
+    case.add_wallet("USDC", "0.006", "0.006", "0");
+    case.add_wallet("USDC", "0.006", "0.006", "0");
+
+    assert_eq!(
+        par(&case.valued()),
+        (
+            vec![("USDC", "0.012", "0.01"), ("USDT", "0", "0.00")],
+            Some("0.01")
+        )
+    );
+    assert_eq!(value(&case.valued()).2, ["1275.75", "2700.00", "3975.76"]);
+}
+
+#[test]
+fn cash_at_par_that_cannot_be_read_leaves_the_value_unknown() {
+    let mut case = Case::live();
+
+    case.policy["cash_at_par"] = json!(["USDC"]);
+    case.add_unreadable("USDC");
+
+    assert_eq!(
+        no_value(&case.valued()),
+        "the venue reports the USDC wallet as not ready"
+    );
+
+    let mut case = Case::live();
+
+    case.policy["cash_at_par"] = json!(["USDC"]);
+    case.add_unreadable_for("USDC", "venue timeout");
+
+    let exposure = case.valued();
+
+    assert_eq!(no_value(&exposure), "pauli could not read the USDC wallet");
+    assert!(exposure.gross.is_measured());
+    assert_eq!(
+        Exposure::open(exposure.to_json().unwrap().as_bytes()).unwrap(),
+        exposure
+    );
+}
+
+#[test]
+fn the_limits_file_names_cash_at_par_strictly() {
+    let cases: [(&str, Edit); 7] = [
+        (
+            "cash_at_par names usdc, which is not a currency code",
+            |policy| {
+                policy["cash_at_par"] = json!(["usdc"]);
+            },
+        ),
+        (
+            "cash_at_par must not name USD, which is the cash itself",
+            |policy| {
+                policy["cash_at_par"] = json!(["USD"]);
+            },
+        ),
+        (
+            "cash_at_par must not name BTC, which riskrt prices",
+            |policy| {
+                policy["cash_at_par"] = json!(["BTC"]);
+            },
+        ),
+        // LINK is priced by riskrt even where the file sets no limit for it.
+        (
+            "cash_at_par must not name LINK, which riskrt prices",
+            |policy| {
+                policy["cash_at_par"] = json!(["LINK"]);
+            },
+        ),
+        ("cash_at_par names USDC twice", |policy| {
+            policy["cash_at_par"] = json!(["USDC", "USDC"]);
+        }),
+        ("cash_at_par may name at most 4 currencies", |policy| {
+            policy["cash_at_par"] = json!(["USDC", "USDT", "DAI", "PYUSD", "USDS"]);
+        }),
+        ("unexpected layout", |policy| {
+            policy["cash_at_par"] = json!("USDC");
+        }),
+    ];
+
+    for (expected, edit) in cases {
+        let mut case = Case::live();
+
+        edit(&mut case.policy);
+
+        let error = case.at(NOW_MS).unwrap_err();
+
+        assert_eq!(error.refusal, Refusal::Policy, "{expected}");
+        assert!(error.reason.contains(expected), "{}", error.reason);
+    }
+
+    // An empty list is the same as none.
+    let mut case = Case::live();
+
+    case.policy["cash_at_par"] = json!([]);
+
+    assert_eq!(par(&case.valued()), (vec![], None));
+}
+
+#[test]
+fn cash_at_par_must_follow_from_what_the_file_records() {
+    let mut case = Case::live();
+
+    case.policy["cash_at_par"] = json!(["USDC", "USDT"]);
+    case.add_wallet("USDC", "350.019", "350.019", "0");
+    case.add_wallet("USDT", "2", "2", "0");
+
+    let valued = body(&case.valued().to_json().unwrap());
+
+    let reason = |edit: Edit| {
+        let mut body = valued.clone();
+
+        edit(&mut body);
+
+        let error = Exposure::open(&seal(EXPOSURE_SCHEMA, &body)).unwrap_err();
+
+        assert_eq!(error.refusal, Refusal::Document);
+
+        error.reason
+    };
+
+    let derived = "the value does not follow from the recorded quantities, bids and cash";
+
+    assert_eq!(
+        reason(|body| body["portfolio"]["par_cash"][0]["value_usd"] = json!("350.02")),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["par_cash"][0]["total"] = json!("351.019")),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["par_cash_usd"] = json!("352.02")),
+        derived
+    );
+    assert_eq!(
+        reason(|body| {
+            body["portfolio"]
+                .as_object_mut()
+                .unwrap()
+                .remove("par_cash_usd");
+        }),
+        derived
+    );
+    // Dropping a wallet from the list leaves the net and the
+    // count of wallets not valued wrong.
+    assert_eq!(
+        reason(|body| {
+            body["portfolio"]["par_cash"].as_array_mut().unwrap().pop();
+        }),
+        derived
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["unvalued_wallets"] = json!(2)),
+        derived
+    );
+
+    let invalid = "invalid cash at par wallet";
+
+    assert_eq!(
+        reason(|body| body["portfolio"]["par_cash"][0]["currency"] = json!("USD")),
+        invalid
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["par_cash"][0]["currency"] = json!("usdc")),
+        invalid
+    );
+    // One entry a currency, in currency order.
+    assert_eq!(
+        reason(|body| body["portfolio"]["par_cash"][1]["currency"] = json!("USDC")),
+        invalid
+    );
+    assert_eq!(
+        reason(|body| {
+            body["portfolio"]["par_cash"]
+                .as_array_mut()
+                .unwrap()
+                .swap(0, 1);
+        }),
+        invalid
+    );
+    assert_eq!(
+        reason(|body| body["portfolio"]["par_cash"][0]["total"] = json!("350.0190")),
+        "invalid cash at par amount"
+    );
+    assert!(
+        reason(|body| body["portfolio"]["par_cash"][0]["bid"] = json!("1.00")).contains("layout")
     );
 }
 

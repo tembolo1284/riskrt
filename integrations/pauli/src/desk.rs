@@ -36,8 +36,8 @@ use std::error::Error;
 use std::fmt;
 
 pub use document::{
-    AssetLine, Exposure, GrossLine, InputRef, Inputs, Outside, PolicyRef, PortfolioLine, SCHEMA,
-    UnitsRef, Valued,
+    AssetLine, Exposure, GrossLine, InputRef, Inputs, Outside, ParCash, PolicyRef, PortfolioLine,
+    SCHEMA, UnitsRef, Valued,
 };
 
 pub use exposure::{FINE_UNITS, UNITS, assess, assess_valued, units};

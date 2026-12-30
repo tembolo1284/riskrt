@@ -13,11 +13,17 @@
 //!   "max_gross_position_usd": "5000",
 //!   "products": {
 //!     "BTC-USD": { "max_position_usd": "2000" }
-//!   }
+//!   },
+//!   "cash_at_par": ["USDC"]
 //! }
 //! ~~~
+//!
+//! `cash_at_par` is optional. It names wallets that the
+//! portfolio value counts as cash at one dollar a unit. That
+//! price is the file's own statement and no mark supports it.
+//! It changes no exposure and no limit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
@@ -27,11 +33,15 @@ use riskrt_crypto::Asset;
 
 use super::decimal::Decimal;
 
-use super::{envelope, shown};
+use super::document::QUOTE;
+
+use super::{envelope, is_currency, shown};
 
 pub const POLICY_SCHEMA: &str = "riskrt.desk-exposure-policy.v1";
 
 const MAX_AGE_LIMIT_SECONDS: u64 = 3_600;
+
+const MAX_CASH_AT_PAR: usize = 4;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,6 +51,9 @@ struct File {
     max_age_seconds: u64,
     max_gross_position_usd: String,
     products: BTreeMap<String, Product>,
+
+    #[serde(default)]
+    cash_at_par: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +72,10 @@ pub(crate) struct ExposurePolicy {
 
     /// Position limit in USD cents for each covered asset.
     pub(crate) limits: BTreeMap<Asset, u128>,
+
+    /// Wallets the portfolio value counts as cash at one
+    /// dollar a unit.
+    pub(crate) cash_at_par: BTreeSet<String>,
 
     /// SHA-256 of the policy as compact JSON with sorted keys.
     pub(crate) sha256: String,
@@ -112,6 +129,39 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ExposurePolicy, String> {
         limits.insert(asset, cents);
     }
 
+    if file.cash_at_par.len() > MAX_CASH_AT_PAR {
+        return Err(format!(
+            "cash_at_par may name at most {MAX_CASH_AT_PAR} currencies"
+        ));
+    }
+
+    let mut cash_at_par = BTreeSet::new();
+
+    for currency in &file.cash_at_par {
+        if !is_currency(currency) {
+            return Err(format!(
+                "cash_at_par names {}, which is not a currency code",
+                shown(currency, 32)
+            ));
+        }
+
+        if currency == QUOTE {
+            return Err(format!(
+                "cash_at_par must not name {QUOTE}, which is the cash itself"
+            ));
+        }
+
+        if Asset::ALL.into_iter().any(|asset| base(asset) == currency) {
+            return Err(format!(
+                "cash_at_par must not name {currency}, which riskrt prices"
+            ));
+        }
+
+        if !cash_at_par.insert(currency.clone()) {
+            return Err(format!("cash_at_par names {currency} twice"));
+        }
+    }
+
     Ok(ExposurePolicy {
         version: file.version,
 
@@ -120,6 +170,8 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<ExposurePolicy, String> {
         max_gross_cents,
 
         limits,
+
+        cash_at_par,
 
         sha256,
     })

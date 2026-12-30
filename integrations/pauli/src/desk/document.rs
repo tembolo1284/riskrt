@@ -246,11 +246,20 @@ pub enum PortfolioLine {
 
         holdings_usd: String,
 
-        /// The holdings plus the cash.
+        /// Wallets the limits file counts as cash at one dollar
+        /// a unit, in currency order. Absent when it names none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        par_cash: Vec<ParCash>,
+
+        /// Their sum. Present exactly when `par_cash` is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        par_cash_usd: Option<String>,
+
+        /// The holdings plus the cash and the cash at par.
         net_usd: String,
 
-        /// The wallets listed in `outside`. No amount here
-        /// includes them.
+        /// The wallets listed in `outside` that are not
+        /// counted at par. No amount here includes them.
         unvalued_wallets: u64,
     },
 
@@ -263,6 +272,19 @@ impl PortfolioLine {
     pub const fn is_measured(&self) -> bool {
         matches!(self, Self::Measured { .. })
     }
+}
+
+/// A wallet counted as cash at one dollar a unit because the
+/// limits file says so. No mark supports that price.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParCash {
+    pub currency: String,
+
+    /// The wallets' total, exactly as the venue states it.
+    pub total: String,
+
+    pub value_usd: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -407,13 +429,22 @@ impl Exposure {
                 valuation,
                 cash_usd,
                 holdings_usd,
+                par_cash_usd,
                 net_usd,
                 unvalued_wallets,
                 ..
-            }) => out.push_str(&format!(
-                "  value    {net_usd} USD at the {valuation}: holdings {holdings_usd}, \
-                 cash {cash_usd}, {unvalued_wallets} wallets not valued\n"
-            )),
+            }) => {
+                let par = match par_cash_usd {
+                    Some(total) => format!(", cash at par {total}"),
+
+                    None => String::new(),
+                };
+
+                out.push_str(&format!(
+                    "  value    {net_usd} USD at the {valuation}: holdings {holdings_usd}, \
+                     cash {cash_usd}{par}, {unvalued_wallets} wallets not valued\n"
+                ));
+            }
 
             Some(PortfolioLine::Unknown { reason }) => {
                 out.push_str(&format!("  value    UNKNOWN: {reason}\n"));
@@ -486,17 +517,41 @@ impl Exposure {
             return Ok(());
         };
 
-        let cash = match recorded {
+        let funds = match recorded {
             PortfolioLine::Measured {
-                valuation, cash, ..
+                valuation,
+                cash,
+                par_cash,
+                ..
             } => {
                 if valuation != VALUE_AT {
                     return Err("unknown portfolio valuation".to_owned());
                 }
 
-                Ok(Decimal::parse(cash)
+                let cash = Decimal::parse(cash)
                     .filter(|value| value.text() == *cash)
-                    .ok_or("invalid cash amount")?)
+                    .ok_or("invalid cash amount")?;
+
+                let mut par = Vec::with_capacity(par_cash.len());
+
+                for entry in par_cash {
+                    let total = Decimal::parse(&entry.total)
+                        .filter(|value| value.text() == entry.total)
+                        .ok_or("invalid cash at par amount")?;
+
+                    // One entry a currency, in currency order.
+                    let ordered = par
+                        .last()
+                        .is_none_or(|(last, _): &(String, Decimal)| *last < entry.currency);
+
+                    if !is_currency(&entry.currency) || entry.currency == QUOTE || !ordered {
+                        return Err("invalid cash at par wallet".to_owned());
+                    }
+
+                    par.push((entry.currency.clone(), total));
+                }
+
+                Ok((cash, par))
             }
 
             PortfolioLine::Unknown { reason } => {
@@ -508,8 +563,8 @@ impl Exposure {
             }
         };
 
-        let derived = exposure::value(&self.assets, cash, self.outside.len() as u64)
-            .map_err(|error| error.reason)?;
+        let derived =
+            exposure::value(&self.assets, funds, &self.outside).map_err(|error| error.reason)?;
 
         if derived != *recorded {
             return Err(

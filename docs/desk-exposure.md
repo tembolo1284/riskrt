@@ -102,6 +102,19 @@ text. Only BTC-USD, ETH-USD, SOL-USD, ADA-USD, XRP-USD and
 LINK-USD can be named. The version and checksum of the file
 that was used are recorded in every summary.
 
+The file may also name wallets to count as cash:
+
+~~~json
+  "cash_at_par": ["USDC"]
+~~~
+
+The portfolio value then counts each unit in those wallets as
+one dollar. No mark supports that price. It is the file's own
+statement, made by whoever wrote the file. It changes no
+exposure and no limit, and the wallets stay under `outside`.
+At most four currencies can be named, and neither USD nor a
+currency riskrt prices can be one of them.
+
 ## Portfolio Value
 
 Asked with `--portfolio`, the summary also states what the
@@ -116,12 +129,21 @@ holdings and the cash are worth, under `portfolio`.
 - The value is stated only when every covered product and
   the cash are measured. Otherwise the line is unknown, with
   the reason.
-- Wallets under `outside` are counted as `unvalued_wallets`.
-  No amount includes them, so the net is the worth of the
-  covered products and the cash, not of the whole account.
+- A wallet the limits file names under `cash_at_par` is
+  listed under `par_cash` at one dollar a unit, rounded down
+  to cents, and joins the net. A named currency with no
+  wallet counts as nothing. If the venue reports such a
+  wallet as not ready, or pauli could not read it, no value
+  is stated.
+- The other wallets under `outside` are counted as
+  `unvalued_wallets`. No amount includes them, so the net is
+  the worth of the covered products, the cash and the cash
+  at par, not of the whole account.
 - It states no cost and no profit or loss.
 - The section is off unless asked for. A reader written
-  before it existed refuses a file that carries it.
+  before it existed refuses a file that carries it. The same
+  holds for `par_cash`, which is written only when the limits
+  file names a wallet.
 
 ## Running
 

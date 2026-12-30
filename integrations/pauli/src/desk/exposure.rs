@@ -21,8 +21,8 @@ use super::balances::{self, Balances};
 use super::decimal::{Decimal, cents, usd};
 
 use super::document::{
-    AssetLine, BASIS, Exposure, GrossLine, InputRef, Inputs, Outside, PolicyRef, PortfolioLine,
-    QUOTE, UnitsRef, VALUATION, VALUE_AT, Valued,
+    AssetLine, BASIS, Exposure, GrossLine, InputRef, Inputs, Outside, ParCash, PolicyRef,
+    PortfolioLine, QUOTE, UnitsRef, VALUATION, VALUE_AT, Valued,
 };
 
 use super::marks::{self, Marks};
@@ -196,7 +196,7 @@ fn build(
     let outside = outside(&balances, &policy.limits);
 
     let portfolio = if valued {
-        Some(value(&assets, cash(&balances)?, outside.len() as u64)?)
+        Some(value(&assets, funds(&balances, &policy)?, &outside)?)
     } else {
         None
     };
@@ -571,15 +571,59 @@ fn cash(balances: &Balances) -> Result<Result<Decimal, String>, DeskError> {
     Ok(Ok(total))
 }
 
-/// Value the measured lines at the bid and add the cash.
+/// The cash, and each wallet the policy counts as cash at par
+/// in currency order.
+pub(crate) type Funds = (Decimal, Vec<(String, Decimal)>);
+
+/// The cash and the cash at par, or the reason one of them
+/// cannot be stated.
+fn funds(
+    balances: &Balances,
+    policy: &policy::ExposurePolicy,
+) -> Result<Result<Funds, String>, DeskError> {
+    let cash = match cash(balances)? {
+        Ok(cash) => cash,
+
+        Err(reason) => return Ok(Err(reason)),
+    };
+
+    let mut par = Vec::with_capacity(policy.cash_at_par.len());
+
+    for currency in &policy.cash_at_par {
+        if balances.not_ready.contains(currency) {
+            return Ok(Err(format!(
+                "the venue reports the {currency} wallet as not ready"
+            )));
+        }
+
+        if balances.unreadable.contains(currency) {
+            return Ok(Err(format!("pauli could not read the {currency} wallet")));
+        }
+
+        let mut total = Decimal::ZERO;
+
+        for holding in &balances.holdings {
+            if holding.currency == *currency {
+                total = total.checked_add(holding.total).ok_or_else(overflow)?;
+            }
+        }
+
+        par.push((currency.clone(), total));
+    }
+
+    Ok(Ok((cash, par)))
+}
+
+/// Value the measured lines at the bid, add the cash, and
+/// add each wallet counted at par at one dollar a unit.
 ///
-/// Each holding and the cash round down to cents before they
-/// are added. When any covered product is unknown, or the
-/// cash is, no value is stated.
+/// Every amount rounds down to cents before they are added.
+/// When any covered product is unknown, or the cash or a
+/// wallet counted at par is, no value is stated.
 pub(crate) fn value(
     assets: &[AssetLine],
-    cash: Result<Decimal, String>,
-    unvalued_wallets: u64,
+    funds: Result<Funds, String>,
+    outside: &[Outside],
 ) -> Result<PortfolioLine, DeskError> {
     let unknown = assets.iter().filter(|line| !line.is_measured()).count();
 
@@ -592,13 +636,36 @@ pub(crate) fn value(
         });
     }
 
-    let cash = match cash {
-        Ok(cash) => cash,
+    let (cash, par) = match funds {
+        Ok(funds) => funds,
 
         Err(reason) => return Ok(PortfolioLine::Unknown { reason }),
     };
 
     let cash_cents = cash.floor_at(2).ok_or_else(overflow)?;
+
+    let mut par_cash = Vec::with_capacity(par.len());
+
+    let mut par_cents = 0_u128;
+
+    for (currency, total) in &par {
+        let cents = total.floor_at(2).ok_or_else(overflow)?;
+
+        par_cents = par_cents.checked_add(cents).ok_or_else(overflow)?;
+
+        par_cash.push(ParCash {
+            currency: currency.clone(),
+
+            total: total.text(),
+
+            value_usd: usd(cents),
+        });
+    }
+
+    let unvalued_wallets = outside
+        .iter()
+        .filter(|entry| !par.iter().any(|(currency, _)| *currency == entry.currency))
+        .count() as u64;
 
     let mut holdings = Vec::with_capacity(assets.len());
 
@@ -630,6 +697,7 @@ pub(crate) fn value(
 
     let net_cents = holdings_cents
         .checked_add(cash_cents)
+        .and_then(|cents| cents.checked_add(par_cents))
         .ok_or_else(overflow)?;
 
     Ok(PortfolioLine::Measured {
@@ -642,6 +710,10 @@ pub(crate) fn value(
         holdings,
 
         holdings_usd: usd(holdings_cents),
+
+        par_cash_usd: (!par_cash.is_empty()).then(|| usd(par_cents)),
+
+        par_cash,
 
         net_usd: usd(net_cents),
 
