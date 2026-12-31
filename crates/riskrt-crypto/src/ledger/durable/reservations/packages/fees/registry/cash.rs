@@ -185,3 +185,14 @@ impl Policy {
         })
     }
 }
+
+impl Claim {
+    /// Verify one complete package in canonical order, including any hedge.
+    /// The lower cut is exclusive and applies to the last terminal report.
+    pub fn settlement(&self, key: (u128, u64), lines: &[Line], after_ns: u64) -> Result<i128> {
+        if self.key != key || self.lines != lines || self.last_ns <= after_ns {
+            return Err(Error::Mismatch);
+        }
+        super::difference(self.credit, self.debit).map_err(|_| Error::Overflow)
+    }
+}

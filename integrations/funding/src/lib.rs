@@ -1,6 +1,7 @@
 //! Signed, offline evidence for one paper funding history.
 #![cfg(unix)]
 mod decision;
+pub mod joint;
 mod wire;
 pub use decision::{Case, Evidence};
 use ed25519_dalek::{Signature, VerifyingKey};

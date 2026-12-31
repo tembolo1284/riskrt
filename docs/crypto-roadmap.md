@@ -922,13 +922,17 @@ accepted claim order outside both journals. Cash posting remains open.
 
 On 3c74d62, derive balanced paper entries under shared locks. Check an
 independent fee account statement and replay an exact USD18 checkpoint.
-See [package consumption](package-consumption.md). Next reconcile fee
-and funding movements before any shared cash posting.
+See [package consumption](package-consumption.md) for the isolated fee account.
 
 #### Batch 13, historical Maxwell marks
 
-Gate 6C starts with [SPOT1 paper marks](maxwell-spot.md). Combined fee
-and funding reconciliation remains next. Execution authority is unchanged.
+Gate 6C starts with [SPOT1 paper marks](maxwell-spot.md). Execution authority is unchanged.
+
+#### Batch 14, fee and funding cash reconciliation
+
+See [joint paper cash](joint-cash.md). Shared cash posting remains open.
+The next portfolio work covers equity and high-water marks, loss at stop,
+open-risk reservations, drawdown limits and deterministic recovery.
 
 Gate 4 remains open. The remaining settlement objectives follow.
 

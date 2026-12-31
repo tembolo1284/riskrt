@@ -280,3 +280,11 @@ fn signed_minimum_amount_is_exact() {
     let t = l.recover(3, &[x]).unwrap().view().unwrap();
     assert_eq!((t.debit, t.credit, t.net), (1u128 << 127, 0, i128::MIN));
 }
+#[path = "../../../crates/riskrt-crypto/tests/support/checkpoints.rs"]
+mod common;
+#[path = "intake/joint.rs"]
+mod joint;
+#[path = "../../../crates/riskrt-crypto/tests/support/linear_case.rs"]
+mod linear_case;
+#[path = "../../../crates/riskrt-crypto/tests/support/packages.rs"]
+mod seed;

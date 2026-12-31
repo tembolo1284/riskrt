@@ -457,6 +457,10 @@ fn fee_cash() {
             )
         };
         assert_eq!(read(&s).unwrap().lines(), s.rows);
+        let key = a.0.cut.approval_id;
+        assert_eq!(h[0].settlement(key, &s.rows, 0).unwrap(), C - D);
+        assert!(h[0].settlement(key, &s.rows[..2], 0).is_err());
+        assert!(h[0].settlement(key, &s.rows, now).is_err());
         s.rows[2].approval = s.rows[0].approval;
         assert!(matches!(read(&s), Err(E::Mismatch)));
     }
