@@ -5,6 +5,7 @@
 //!
 //! This module does not perform live order submission.
 
+pub mod eth_fixture;
 pub mod ioc_fixture;
 pub mod sell_fixture;
 
