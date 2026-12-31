@@ -1,0 +1,18 @@
+[package]
+name = "riskrt-maxwell"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+riskrt-crypto = { path = "../../crates/riskrt-crypto" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"

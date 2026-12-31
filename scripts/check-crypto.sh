@@ -125,4 +125,10 @@ cargo fmt --manifest-path "$fund" -- --check
 cargo test "${mode[@]}" --locked --manifest-path "$fund" --all-targets
 cargo clippy "${mode[@]}" --locked --manifest-path "$fund" --all-targets -- -D warnings
 
+step "Maxwell SPOT1 paper marks"
+mx=integrations/maxwell/Cargo.toml
+cargo fmt --manifest-path "$mx" -- --check
+cargo test --offline --locked --manifest-path "$mx" --all-targets
+cargo clippy --offline --locked --manifest-path "$mx" --all-targets -- -D warnings
+
 step "Crypto integration check passed"

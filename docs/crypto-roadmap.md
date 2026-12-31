@@ -925,6 +925,11 @@ independent fee account statement and replay an exact USD18 checkpoint.
 See [package consumption](package-consumption.md). Next reconcile fee
 and funding movements before any shared cash posting.
 
+#### Batch 13, historical Maxwell marks
+
+Gate 6C starts with [SPOT1 paper marks](maxwell-spot.md). Combined fee
+and funding reconciliation remains next. Execution authority is unchanged.
+
 Gate 4 remains open. The remaining settlement objectives follow.
 
 Priority: High.

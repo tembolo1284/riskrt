@@ -1,0 +1,24 @@
+SPOT1 n=1 product=BTC-USD stream=9 session=42 sequence=0 receive_ns=1798286400000000000 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Ack state=invalid reason=Unavailable
+SPOT1 n=2 product=BTC-USD stream=9 session=42 sequence=1 receive_ns=1798286400000000001 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Ack state=invalid reason=Unavailable
+SPOT1 n=3 product=BTC-USD stream=9 session=42 sequence=2 receive_ns=1798286400000000002 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Snapshot state=invalid reason=Unavailable
+SPOT1 n=4 product=BTC-USD stream=9 session=42 sequence=3 receive_ns=1798286400000000003 exchange_ns=1798286400000000001 price_dp=8 size_dp=8 frame=Update state=invalid reason=Unavailable
+SPOT1 n=5 product=BTC-USD stream=9 session=42 sequence=4 receive_ns=1798286400000000004 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Heartbeat state=quote bid_e8=4691750000000 bid_size_e8=42000000 ask_e8=4691800000000 ask_size_e8=1000000 book_age_ns=1000000 ttl_ns=2998999998
+SPOT1 n=6 product=BTC-USD stream=9 session=42 sequence=5 receive_ns=1798286400000000005 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Heartbeat state=invalid reason=End
+SPOT1 n=7 product=ETH-USD stream=10 session=45 sequence=0 receive_ns=1798286400000000000 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Ack state=invalid reason=Unavailable
+SPOT1 n=8 product=ETH-USD stream=10 session=45 sequence=1 receive_ns=1798286400000000001 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Ack state=invalid reason=Unavailable
+SPOT1 n=9 product=ETH-USD stream=10 session=45 sequence=2 receive_ns=1798286400000000002 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Snapshot state=invalid reason=Unavailable
+SPOT1 n=10 product=ETH-USD stream=10 session=45 sequence=3 receive_ns=1798286400000000003 exchange_ns=1798286400000000001 price_dp=8 size_dp=8 frame=Update state=invalid reason=Unavailable
+SPOT1 n=11 product=ETH-USD stream=10 session=45 sequence=4 receive_ns=1798286400000000004 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Heartbeat state=quote bid_e8=4691750000000 bid_size_e8=45000000 ask_e8=4691800000000 ask_size_e8=1000000 book_age_ns=1000000 ttl_ns=2998999998
+SPOT1 n=12 product=ETH-USD stream=10 session=45 sequence=5 receive_ns=1798286400000000005 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Heartbeat state=invalid reason=End
+SPOT1 n=13 product=SOL-USD stream=11 session=48 sequence=0 receive_ns=1798286400000000000 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Ack state=invalid reason=Unavailable
+SPOT1 n=14 product=SOL-USD stream=11 session=48 sequence=1 receive_ns=1798286400000000001 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Ack state=invalid reason=Unavailable
+SPOT1 n=15 product=SOL-USD stream=11 session=48 sequence=2 receive_ns=1798286400000000002 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Snapshot state=invalid reason=Unavailable
+SPOT1 n=16 product=SOL-USD stream=11 session=48 sequence=3 receive_ns=1798286400000000003 exchange_ns=1798286400000000001 price_dp=8 size_dp=8 frame=Update state=invalid reason=Unavailable
+SPOT1 n=17 product=SOL-USD stream=11 session=48 sequence=4 receive_ns=1798286400000000004 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Heartbeat state=quote bid_e8=4691750000000 bid_size_e8=48000000 ask_e8=4691800000000 ask_size_e8=1000000 book_age_ns=1000000 ttl_ns=2998999998
+SPOT1 n=18 product=SOL-USD stream=11 session=48 sequence=5 receive_ns=1798286400000000005 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Heartbeat state=invalid reason=End
+SPOT1 n=19 product=ETH-USD stream=10 session=46 sequence=0 receive_ns=1798286400000000000 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Ack state=invalid reason=Unavailable
+SPOT1 n=20 product=ETH-USD stream=10 session=46 sequence=1 receive_ns=1798286400000000001 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Ack state=invalid reason=Unavailable
+SPOT1 n=21 product=ETH-USD stream=10 session=46 sequence=2 receive_ns=1798286400000000002 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Snapshot state=invalid reason=Unavailable
+SPOT1 n=22 product=ETH-USD stream=10 session=46 sequence=3 receive_ns=1798286400000000003 exchange_ns=1798286400000000001 price_dp=8 size_dp=8 frame=Update state=invalid reason=Unavailable
+SPOT1 n=23 product=ETH-USD stream=10 session=46 sequence=4 receive_ns=1798286400000000004 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Heartbeat state=quote bid_e8=4691750000000 bid_size_e8=46000000 ask_e8=4691800000000 ask_size_e8=1000000 book_age_ns=1000000 ttl_ns=2998999998
+SPOT1 n=24 product=ETH-USD stream=10 session=46 sequence=5 receive_ns=1798286400000000005 exchange_ns=1798286400000000000 price_dp=8 size_dp=8 frame=Heartbeat state=invalid reason=End
