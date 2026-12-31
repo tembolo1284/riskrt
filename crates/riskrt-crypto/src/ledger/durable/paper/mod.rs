@@ -132,4 +132,4 @@ impl From<Reject> for PaperError {
 }
 
 #[cfg(unix)]
-pub use store::portfolio;
+pub use store::{equity, portfolio};

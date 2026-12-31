@@ -308,3 +308,6 @@ pub fn inspect_paper(path: impl AsRef<Path>) -> Result<PaperStatus> {
 
 #[cfg(unix)]
 pub mod portfolio;
+
+#[cfg(unix)]
+pub mod equity;

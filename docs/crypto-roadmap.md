@@ -953,6 +953,13 @@ Objectives:
 Forecast obligations must remain separate from
 realized accounting events.
 
+### Phase 12.1 — Paper equity and high-water marks
+
+On 896b9bd, [paper BTC equity](paper-equity.md) reconciles a single
+buy and replays peak equity across restarts. This policy track precedes
+the existing options work. Loss at stop is next. Sizing, risk reservations,
+drawdown enforcement and reset decisions remain open.
+
 ### Phase 12: Options and volatility risk
 
 Priority: High.

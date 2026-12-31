@@ -402,3 +402,40 @@ pub fn replay(
     marks.finish()?;
     Ok(out)
 }
+
+#[cfg(unix)]
+impl Marks {
+    /// Requery BTC at the historical evaluation instant. Stream 9 supplies the bid.
+    pub fn paper_equity(
+        &mut self,
+        p: &riskrt_crypto::ledger::durable::paper::PaperCoordinator,
+        w: riskrt_crypto::ledger::durable::paper::equity::Wallet,
+        t: Time,
+    ) -> std::result::Result<
+        riskrt_crypto::ledger::durable::paper::equity::Sample,
+        riskrt_crypto::ledger::durable::paper::equity::Error,
+    > {
+        use riskrt_crypto::ledger::durable::paper::equity::{Bid, Error};
+        let m = self
+            .mark(Asset::Btc, w.btc_e8, t)
+            .map_err(|_| Error::Clock)?
+            .ok_or(Error::Clock)?;
+        let u = self.slots[0].until;
+        let remaining = (u.wall - t.wall - self.error).min(u.mono - t.mono);
+        p.equity_sample(
+            w,
+            Bid {
+                session: m.session,
+                publication: m.publication,
+                sequence: m.sequence,
+                received: m.received_ns,
+                exchange: m.exchange_ns,
+                book: m.book_ns,
+                now: t.wall,
+                until: t.wall + remaining,
+                cents: m.top.bid / CENT,
+                size_e8: m.top.bid_size,
+            },
+        )
+    }
+}
