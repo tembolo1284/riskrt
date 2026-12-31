@@ -390,3 +390,75 @@ fn atomic_fee_registry() {
     assert_eq!(book.totals().unwrap().net, 2 * (C - D));
     println!("PASS atomic hedge registry refused duplicate zero row");
 }
+
+#[test]
+fn fee_cash() {
+    use fees::registry::{Claim, Policy, Registry, cash::*};
+    let _guard = SERIAL.lock().unwrap();
+    for role in [Role::Spot, Role::Linear] {
+        let l = Lab::new();
+        let (c, w, t, a, b) = history(&l, role, 2);
+        let r = w.hedged_fees(t, ev(&a), ev(&b)).unwrap();
+        drop(w);
+        let h = [Claim::hedged(&c, &l.primary.0, t, ev(&a), ev(&b), r.checkpoint()).unwrap()];
+        let p = Policy {
+            history: 900,
+            scope: a.0.cut.scope.clone(),
+            sources: [11, 22],
+            max_rows: 3,
+        };
+        let (x, y) = (common::Temp::new(), common::Temp::new());
+        let mut w = Registry::create(&x.0, &y.0, p.clone()).unwrap();
+        w.register(&h[0]).unwrap();
+        drop(w);
+        let now = t * SEC + 10;
+        let cut = Balance {
+            scope: p.scope.clone(),
+            history: 900,
+            sources: p.sources,
+            packages: 1,
+            version: 1,
+            as_of_ns: now,
+            opening: USD,
+            closing: USD - (D - C) as u128,
+        };
+        let rows = [&a, &b]
+            .into_iter()
+            .flat_map(|z| {
+                z.1.rows.iter().map(move |&cash| Line {
+                    approval: z.1.cut.approval_id,
+                    cash,
+                })
+            })
+            .collect();
+        let mut s = Statement {
+            cut,
+            source: 33,
+            currency: "USD".into(),
+            scale: 18,
+            state: State::Settled,
+            debit: D as u128,
+            credit: C as u128,
+            rows,
+        };
+        let read = |s: &Statement<Line, Balance>| {
+            p.reconcile_cash(
+                &x.0,
+                &y.0,
+                &h,
+                Anchor {
+                    source: 33,
+                    version: 1,
+                    opening: USD,
+                    max_age_ns: 1,
+                },
+                s,
+                now,
+            )
+        };
+        assert_eq!(read(&s).unwrap().lines(), s.rows);
+        s.rows[2].approval = s.rows[0].approval;
+        assert!(matches!(read(&s), Err(E::Mismatch)));
+    }
+    println!("PASS hedge cash both directions including zero");
+}

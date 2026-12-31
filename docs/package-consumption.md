@@ -360,3 +360,28 @@ of all evidence cannot be detected locally.
 
 This registry records reviewed fees. Source authentication, distributed
 ownership, cash posting, P&L and hold release remain separate.
+
+## Phase 11 Batch 12
+
+Use fees::registry::Policy::reconcile_cash with the complete ordered
+Batch 11 archive and both closed journals. Authenticate a separate
+settled USD18 fee account statement. Independently pin its source,
+exact version, opening atoms and age limit. Supply Unix nanoseconds.
+The snapshot must cover every reported order end. Bind the registry
+history, scope, fee and cash sources and package count.
+
+Match every movement once by cash ID with its fee, approval, match
+and signed amount. Preserve explicit zeros without a posting. Debit
+fee expense and credit cash for fees. Debit cash and credit rebate
+income for rebates. Apply each package net atomically in acceptance
+order. Every balance must fit unsigned USD18. Compare both gross
+sides and closing cash. This is an isolated fee account, with no
+funding, trading proceeds, collateral, hold release or spend authority.
+
+Retain Book::checkpoint independently. R11C1 contains the account,
+policy, statement cut and totals followed by length-prefixed R11L1
+or R11H1 checkpoints. Rebuild with the retained inputs and verify
+before use. For historical replay retain the original review time.
+Recheck freshness for current use. No journal format changes.
+
+    cargo test --locked --offline -p riskrt-crypto --test linear_fees --test fill_process -- --nocapture

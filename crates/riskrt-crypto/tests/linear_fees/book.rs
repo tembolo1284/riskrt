@@ -203,6 +203,13 @@ fn process() {
             let mut s = Registry::recover(&a, &b, policy(), std::slice::from_ref(&entry)).unwrap();
             assert!(!s.register(&entry).unwrap());
             assert_eq!(s.totals().unwrap().net, C - D);
+            drop(s);
+            let (anchor, s) = statement();
+            policy()
+                .reconcile_cash(&a, &b, &[entry], anchor, &s, N + 20)
+                .unwrap()
+                .verify(include_bytes!("../support/fee-cash-v1.bin"))
+                .unwrap();
         }
         return;
     }
@@ -311,4 +318,190 @@ fn multiple_frames() {
     drop(s);
     let s = Registry::recover(&a.0, &b.0, p, &[claim]).unwrap();
     assert_eq!(s.totals().unwrap().rows, 40);
+}
+
+use registry::cash::{Account, Anchor, Balance, Line};
+fn statement() -> (Anchor, Statement<Line, Balance>) {
+    let a = Anchor {
+        source: 33,
+        version: 7,
+        opening: USD,
+        max_age_ns: 10,
+    };
+    let cut = Balance {
+        scope: policy().scope,
+        history: 500,
+        sources: [11, 22],
+        packages: 1,
+        version: 7,
+        as_of_ns: N + 10,
+        opening: USD,
+        closing: 963_599_999_999_999_999,
+    };
+    let rows = [(3, -D), (1, 0), (2, C)]
+        .map(|(match_id, atoms)| Line {
+            approval: (73, 1),
+            cash: Cash {
+                id: 30 + u128::from(match_id),
+                fee_id: 20 + u128::from(match_id),
+                match_id,
+                atoms,
+            },
+        })
+        .to_vec();
+    (
+        a,
+        Statement {
+            cut,
+            source: 33,
+            currency: "USD".into(),
+            scale: 18,
+            state: State::Settled,
+            debit: D as u128,
+            credit: C as u128,
+            rows,
+        },
+    )
+}
+
+#[test]
+fn cash_cut() {
+    let _guard = SERIAL.lock().unwrap();
+    let (p, q) = (Temp::new(), Temp::new());
+    let (a, s) = statement();
+    let h = [claim(73, 0, 0, -D)];
+    let mut w = Registry::create(&p.0, &q.0, policy()).unwrap();
+    w.register(&h[0]).unwrap();
+    let read =
+        |a, s: &Statement<Line, Balance>, now| policy().reconcile_cash(&p.0, &q.0, &h, a, s, now);
+    let now = N + 20;
+    assert!(read(a, &s, now).is_err());
+    drop(w);
+    let before = bytes(&p.0, &q.0);
+    let book = read(a, &s, now).unwrap();
+    let pin = include_bytes!("../support/fee-cash-v1.bin");
+    book.verify(pin).unwrap();
+    assert!(book.verify(&pin[1..]).is_err());
+    assert_eq!(book.lines(), s.rows);
+    assert_eq!(book.closing(), s.cut.closing);
+    assert_eq!(book.totals().net, C - D);
+    use Account::{Cash as Wallet, FeeExpense, RebateIncome};
+    assert_eq!(
+        book.lines()[0].posting(),
+        Some((FeeExpense, Wallet, D as u128))
+    );
+    assert_eq!(book.lines()[1].posting(), None);
+    assert_eq!(
+        book.lines()[2].posting(),
+        Some((Wallet, RebateIncome, C as u128))
+    );
+    let mut x = s.clone();
+    x.rows.reverse();
+    assert_eq!(read(a, &x, now).unwrap(), book);
+    assert!(read(a, &s, N + 21).is_err());
+    assert!(read(a, &s, N + 9).is_err());
+    assert!(read(Anchor { opening: 0, ..a }, &s, now).is_err());
+    for i in 0..17 {
+        let mut x = s.clone();
+        match i {
+            0 => x.scale = 8,
+            1 => x.currency = "USDC".into(),
+            2 => x.state = State::Pending,
+            3 => x.source = 12,
+            4 => x.cut.scope.environment = LedgerEnvironment::Live,
+            5 => x.cut.history += 1,
+            6 => x.cut.sources.reverse(),
+            7 => x.cut.packages += 1,
+            8 => x.cut.version -= 1,
+            9 => x.cut.closing += 1,
+            10 => {
+                x.credit += 1;
+                x.debit += 1
+            }
+            11 => {
+                x.rows.remove(1);
+            }
+            12 => x.rows[1] = x.rows[0],
+            13 => x.rows[0].approval.0 += 1,
+            14 => x.rows[1].cash.match_id += 1,
+            15 => x.rows[1].cash.fee_id += 1,
+            _ => {
+                x.rows[0].cash.atoms += 1;
+                x.rows[2].cash.atoms -= 1
+            }
+        }
+        assert!(read(a, &x, now).is_err(), "case {i}");
+    }
+    x.source = 11;
+    assert!(read(Anchor { source: 11, ..a }, &x, now).is_err());
+    x = s.clone();
+    x.cut.as_of_ns = N + 4;
+    assert!(read(a, &x, N + 5).is_err());
+    assert_eq!(before, bytes(&p.0, &q.0));
+    let file = q.0.join("fees.bin");
+    let torn = &before[1][..before[1].len() - 1];
+    fs::write(&file, torn).unwrap();
+    assert!(read(a, &s, now).is_err());
+    assert_eq!(fs::read(file).unwrap(), torn);
+    println!(
+        "PASS USD18 fee cash closing={} balanced entries and unchanged journals",
+        book.closing()
+    );
+}
+
+#[test]
+fn cash_bounds() {
+    let _guard = SERIAL.lock().unwrap();
+    let (mut a, mut s) = statement();
+    let (p, q) = (Temp::new(), Temp::new());
+    let h = [claim(73, 0, 0, i128::MIN)];
+    let mut w = Registry::create(&p.0, &q.0, policy()).unwrap();
+    w.register(&h[0]).unwrap();
+    drop(w);
+    s.rows[0].cash.atoms = i128::MIN;
+    a.opening = i128::MIN.unsigned_abs();
+    s.debit = a.opening;
+    s.cut.opening = a.opening;
+    s.cut.closing = C as u128;
+    let b = policy()
+        .reconcile_cash(&p.0, &q.0, &h, a, &s, N + 10)
+        .unwrap();
+    assert_eq!(b.lines()[0].posting().unwrap().2, a.opening);
+
+    for credit_first in [false, true] {
+        let (p, q) = (Temp::new(), Temp::new());
+        let (mut a, mut s) = statement();
+        let mut h = [claim(73, 0, 0, -D), claim(74, 10, 10, 0)];
+        if credit_first {
+            h.reverse()
+        }
+        let mut w = Registry::create(&p.0, &q.0, policy()).unwrap();
+        for x in &h {
+            w.register(x).unwrap();
+        }
+        drop(w);
+        s.cut.packages = 2;
+        s.rows.extend_from_within(..);
+        for l in &mut s.rows[3..] {
+            l.approval.0 += 1;
+            l.cash.id += 10;
+            l.cash.fee_id += 10;
+        }
+        s.rows[3].cash.atoms = 0;
+        s.credit *= 2;
+        let net = (D - 2 * C) as u128;
+        a.opening = if credit_first { u128::MAX } else { net };
+        s.cut.opening = a.opening;
+        s.cut.closing = a.opening - net;
+        let read =
+            |a, s: &Statement<Line, Balance>| policy().reconcile_cash(&p.0, &q.0, &h, a, s, N + 10);
+        assert!(matches!(read(a, &s), Err(Error::Overflow)));
+        a.opening = USD;
+        s.cut.opening = USD;
+        s.cut.closing = USD - net;
+        let b = read(a, &s).unwrap();
+        assert_eq!(b.lines().len(), 6);
+        assert_eq!(b.lines()[0].approval.0, if credit_first { 74 } else { 73 });
+    }
+    println!("PASS cash prefix underflow and overflow refused");
 }

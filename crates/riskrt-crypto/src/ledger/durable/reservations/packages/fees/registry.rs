@@ -1,4 +1,5 @@
-//! Local paper fee identities. No posting, settlement or hold release.
+//! Local paper fee identities and read-only cash reconciliation.
+pub mod cash;
 use super::super::super::{
     Error as Disk,
     stream::{self, Stream},
@@ -38,7 +39,8 @@ pub struct Claim {
     key: Key,
     hedge: Option<Key>,
     pin: Vec<u8>,
-    ids: Vec<(u128, u128)>,
+    lines: Vec<cash::Line>,
+    last_ns: u64,
     debit: u128,
     credit: u128,
 }
@@ -51,7 +53,8 @@ impl Claim {
             sources: x.sources,
             key: cut.approval_id,
             hedge: None,
-            ids: r.rows().iter().map(|(f, m)| (f.id, m.id)).collect(),
+            lines: cash::lines(cut.approval_id, &r).collect(),
+            last_ns: cut.end.at_ns,
             pin: r.pin,
             debit: r.debit,
             credit: r.credit,
@@ -72,13 +75,10 @@ impl Claim {
             sources: a.sources,
             key: cut.approval_id,
             hedge: Some(b.fees.cut.approval_id),
-            ids: r
-                .original
-                .rows()
-                .iter()
-                .chain(r.hedge.rows())
-                .map(|(f, m)| (f.id, m.id))
+            lines: cash::lines(cut.approval_id, &r.original)
+                .chain(cash::lines(b.fees.cut.approval_id, &r.hedge))
                 .collect(),
+            last_ns: cut.end.at_ns.max(b.fees.cut.end.at_ns),
             pin: r.checkpoint().to_vec(),
             debit: r.debit,
             credit: r.credit,
@@ -99,17 +99,18 @@ pub struct Registry {
 }
 impl Registry {
     pub fn create(primary: &Path, copy: &Path, policy: Policy) -> Result<Self> {
-        Self::open(primary, copy, policy, None)
+        Self::open(primary, copy, policy, None, true)
     }
     /// Require the complete independent archive in original acceptance order.
     pub fn recover(primary: &Path, copy: &Path, policy: Policy, archive: &[Claim]) -> Result<Self> {
-        Self::open(primary, copy, policy, Some(archive))
+        Self::open(primary, copy, policy, Some(archive), true)
     }
     fn open(
         primary: &Path,
         copy: &Path,
         policy: Policy,
         archive: Option<&[Claim]>,
+        write: bool,
     ) -> Result<Self> {
         let s = &policy.scope;
         let [f, m] = policy.sources;
@@ -139,8 +140,8 @@ impl Registry {
             stream::initialize(&b)?
         }
         let logs = [
-            Stream::open(a.join("fees.bin"), b"R11FP001", &h, new, true)?,
-            Stream::open(b.join("fees.bin"), b"R11FR001", &h, new, true)?,
+            Stream::open(a.join("fees.bin"), b"R11FP001", &h, new, write)?,
+            Stream::open(b.join("fees.bin"), b"R11FR001", &h, new, write)?,
         ];
         let mut book = Self {
             policy,
@@ -199,18 +200,18 @@ impl Registry {
         }
         if self.approvals.contains(&x.key)
             || x.hedge.is_some_and(|k| self.approvals.contains(&k))
-            || x.ids
+            || x.lines
                 .iter()
-                .any(|(f, m)| self.fees.contains(f) || self.cash.contains(m))
+                .any(|l| self.fees.contains(&l.cash.fee_id) || self.cash.contains(&l.cash.id))
         {
             return Err(Error::Identity);
         }
         let mut t = self.totals;
-        if t.packages >= 4096 || x.ids.len() > self.policy.max_rows - t.rows {
+        if t.packages >= 4096 || x.lines.len() > self.policy.max_rows - t.rows {
             return Err(Error::Capacity);
         }
         t.packages += 1;
-        t.rows += x.ids.len();
+        t.rows += x.lines.len();
         t.debit = t.debit.checked_add(x.debit).ok_or(Error::Overflow)?;
         t.credit = t.credit.checked_add(x.credit).ok_or(Error::Overflow)?;
         t.net = difference(t.credit, t.debit).map_err(|_| Error::Overflow)?;
@@ -253,9 +254,9 @@ impl Registry {
         self.pins.insert(x.key, x.pin.clone());
         self.approvals.insert(x.key);
         self.approvals.extend(x.hedge);
-        for &(f, m) in &x.ids {
-            self.fees.insert(f);
-            self.cash.insert(m);
+        for l in &x.lines {
+            self.fees.insert(l.cash.fee_id);
+            self.cash.insert(l.cash.id);
         }
         self.totals = t;
         self.failed = false;

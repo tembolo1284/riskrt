@@ -918,6 +918,13 @@ Use fees::registry for independently replayed linear and hedged paper
 packages. See [package consumption](package-consumption.md). Keep the
 accepted claim order outside both journals. Cash posting remains open.
 
+#### Batch 12, fee account reconciliation
+
+On 3c74d62, derive balanced paper entries under shared locks. Check an
+independent fee account statement and replay an exact USD18 checkpoint.
+See [package consumption](package-consumption.md). Next reconcile fee
+and funding movements before any shared cash posting.
+
 Gate 4 remains open. The remaining settlement objectives follow.
 
 Priority: High.
