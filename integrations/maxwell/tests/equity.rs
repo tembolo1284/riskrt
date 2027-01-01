@@ -398,3 +398,62 @@ fn partial_write() {
     drop(h);
     assert!(l.open(policy(), Some(&[x])).is_err());
 }
+
+#[test]
+fn sizing_replay() {
+    use sizing::{Failure, Long, Outcome, Scale};
+    let _guard = FORK.read().unwrap();
+    let l = Lab::new();
+    let x = samples(40000);
+    let p = Long {
+        lots: 1_041_666,
+        entry_cents: 10_000_000,
+        stop_cents: 9_800_000,
+        slip_cents: 20_000,
+        target_cents: 11_000_000,
+        fees_bps: Some([20, 0]),
+    };
+    let q = Long {
+        lots: p.lots + 1,
+        ..p
+    };
+    let f = |h: &History, i: usize, v| h.size_long(&x[i], v, Scale::Full);
+    let mut h = l.open(policy(), None).unwrap();
+    assert!(matches!(f(&h, 0, p), Err(Failure::NoSample)));
+    assert!(h.record(&x[0]).unwrap());
+    let before = l.bytes();
+    let ok = f(&h, 0, p).unwrap();
+    let no = f(&h, 0, q).unwrap();
+    assert_eq!(
+        (ok.observation, ok.equity, ok.estimate.budget),
+        (1, OPEN, 25 * USD)
+    );
+    assert_eq!(
+        (ok.estimate.max_lots, ok.estimate.loss, ok.estimate.outcome),
+        (p.lots, 24_999_984_000_000_000_000, Outcome::WithinModel)
+    );
+    assert_eq!(
+        (
+            no.proposal,
+            no.estimate.max_lots,
+            no.estimate.loss,
+            no.estimate.outcome
+        ),
+        (q, p.lots, 25_000_008_000_000_000_000, Outcome::TradeBudget)
+    );
+    assert_eq!(before, l.bytes());
+    drop(h);
+    let mut h = l.open(policy(), Some(&x[..1])).unwrap();
+    assert_eq!(f(&h, 0, p).unwrap(), ok);
+    assert_eq!(f(&h, 0, q).unwrap(), no);
+    assert_eq!(before, l.bytes());
+    for (i, row) in x.iter().enumerate().skip(1) {
+        assert!(h.record(row).unwrap());
+        assert!(matches!(f(&h, 0, p), Err(Failure::WrongSample)));
+        assert!(matches!(f(&h, i, p), Err(Failure::Busy)));
+    }
+    println!(
+        "PASS sizing USD18 budget={} max={} loss={} next={} rejected unchanged journals",
+        ok.estimate.budget, ok.estimate.max_lots, ok.estimate.loss, no.estimate.loss
+    );
+}

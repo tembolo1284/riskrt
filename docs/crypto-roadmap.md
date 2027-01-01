@@ -957,8 +957,13 @@ realized accounting events.
 
 On 896b9bd, [paper BTC equity](paper-equity.md) reconciles a single
 buy and replays peak equity across restarts. This policy track precedes
-the existing options work. Loss at stop is next. Sizing, risk reservations,
-drawdown enforcement and reset decisions remain open.
+the existing options work.
+
+### Phase 12.2 — Historical BTC long sizing
+
+[Paper sizing](paper-sizing.md) checks modeled stop loss and cash on a
+flat observation. Oversize proposals retain their requested quantity.
+Risk reservations, drawdown enforcement and reset decisions remain open.
 
 ### Phase 12: Options and volatility risk
 
