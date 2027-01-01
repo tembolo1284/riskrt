@@ -24,7 +24,7 @@ pub enum Scale {
 }
 
 impl Scale {
-    fn budget(self, e: u128) -> u128 {
+    pub(super) fn budget(self, e: u128) -> u128 {
         let k = match self {
             Self::Full => 4,
             Self::ThreeQuarters => 3,
@@ -112,7 +112,7 @@ impl History {
     }
 }
 
-fn calculate(e: u128, x: Long, scale: Scale) -> Result<Estimate, Failure> {
+pub(super) fn calculate(e: u128, x: Long, scale: Scale) -> Result<Estimate, Failure> {
     use Failure::*;
     if x.lots == 0 {
         return Err(ZeroLots);

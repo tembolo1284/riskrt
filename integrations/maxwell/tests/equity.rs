@@ -460,3 +460,6 @@ fn sizing_replay() {
 
 #[path = "equity/capacity.rs"]
 mod risk_cases;
+
+#[path = "equity/ladder.rs"]
+mod ladder_cases;

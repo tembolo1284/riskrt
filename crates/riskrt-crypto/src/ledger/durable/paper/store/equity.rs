@@ -90,6 +90,7 @@ pub struct Sample {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Report {
+    pub ladder: ladder::View,
     number: u64,
     gross: u128,
     exit_cost: u128,
@@ -379,6 +380,7 @@ impl History {
             return Err(Zero);
         }
         let report = Report {
+            ladder: ladder::step(self.last.as_ref().map(|(_, r)| r.ladder), q.now, equity),
             number: w.number,
             gross,
             exit_cost,
@@ -424,3 +426,5 @@ impl History {
 pub mod sizing;
 
 pub mod capacity;
+
+pub mod ladder;

@@ -303,3 +303,34 @@ Fill{execution:e,cash:c,..} if e==execution||c==cash)
         Ok(true)
     }
 }
+
+impl Book<'_> {
+    /// Review only. Recheck the historical anchor and the actual reservation state.
+    pub fn review_long(&self, expected: &super::Sample, x: Long) -> Result<super::ladder::Review> {
+        use super::ladder::{self, Charges, Context};
+        let s = self.state()?;
+        let (sample, r) = self.h.last.as_ref().ok_or(Fault::Anchor)?;
+        if sample != expected {
+            return Err(Fault::Anchor);
+        }
+        let (pending, open, _) = s.charges();
+        ladder::assess(
+            r.ladder,
+            x,
+            Context {
+                cap: s.cap,
+                scale: self.scale,
+                charges: Charges {
+                    pending,
+                    open,
+                    additional: 0,
+                },
+                occupied: s.order != 0,
+                uncertain: s.frozen,
+                gap: s.gap(),
+                unmarked: s.open > 0,
+            },
+        )
+        .map_err(Fault::Terms)
+    }
+}

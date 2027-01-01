@@ -967,8 +967,13 @@ flat observation. Oversize proposals retain their requested quantity.
 ### Phase 12.3 — Paper risk reservations
 
 [One BTC reservation](paper-capacity.md) tracks pending and open loss,
-cancellation races and shared exit coverage across restart. Drawdown
-enforcement, period headroom and reset decisions remain open.
+cancellation races and shared exit coverage across restart.
+
+### Phase 12.4 — Drawdown and period limits
+
+[Paper ladder](paper-ladder.md) derives six tiers and UTC loss limits
+from historical equity and reviews BTC proposals. Durable reset decisions,
+independent order approval and linked execution remain open.
 
 ### Phase 12: Options and volatility risk
 
