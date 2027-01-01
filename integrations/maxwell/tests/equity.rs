@@ -457,3 +457,6 @@ fn sizing_replay() {
         ok.estimate.budget, ok.estimate.max_lots, ok.estimate.loss, no.estimate.loss
     );
 }
+
+#[path = "equity/capacity.rs"]
+mod risk_cases;

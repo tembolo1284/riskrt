@@ -963,7 +963,12 @@ the existing options work.
 
 [Paper sizing](paper-sizing.md) checks modeled stop loss and cash on a
 flat observation. Oversize proposals retain their requested quantity.
-Risk reservations, drawdown enforcement and reset decisions remain open.
+
+### Phase 12.3 — Paper risk reservations
+
+[One BTC reservation](paper-capacity.md) tracks pending and open loss,
+cancellation races and shared exit coverage across restart. Drawdown
+enforcement, period headroom and reset decisions remain open.
 
 ### Phase 12: Options and volatility risk
 

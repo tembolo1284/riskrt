@@ -208,6 +208,7 @@ impl Policy {
 }
 
 pub struct History {
+    risk_files: [std::path::PathBuf; 2],
     p: Policy,
     files: [Stream; 2],
     last: Option<(Sample, Report)>,
@@ -238,6 +239,7 @@ impl History {
             Stream::open(b.join("equity.bin"), b"R12EK001", &header, new, true)?,
         ];
         let mut h = Self {
+            risk_files: [a.join("capacity.bin"), b.join("capacity.bin")],
             p,
             files,
             last: None,
@@ -420,3 +422,5 @@ impl History {
 }
 
 pub mod sizing;
+
+pub mod capacity;
