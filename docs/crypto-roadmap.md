@@ -972,8 +972,13 @@ cancellation races and shared exit coverage across restart.
 ### Phase 12.4 — Drawdown and period limits
 
 [Paper ladder](paper-ladder.md) derives six tiers and UTC loss limits
-from historical equity and reviews BTC proposals. Durable reset decisions,
-independent order approval and linked execution remain open.
+from historical equity and reviews BTC proposals.
+
+### Phase 12.5 — Controlled paper recovery
+
+[Recovery](paper-recovery.md) records one-step trial decisions and replays
+them against independent evidence. Default tiers remain sticky. Independent
+order approval and linked execution remain open.
 
 ### Phase 12: Options and volatility risk
 

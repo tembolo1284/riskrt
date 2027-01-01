@@ -463,3 +463,6 @@ mod risk_cases;
 
 #[path = "equity/ladder.rs"]
 mod ladder_cases;
+
+#[path = "equity/recovery.rs"]
+mod recovery_cases;

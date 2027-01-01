@@ -26,7 +26,7 @@ impl Tier {
 }
 
 // Floor at the final atom. All factors are at most 10000.
-fn bp(v: u128, k: u128) -> u128 {
+pub(super) fn bp(v: u128, k: u128) -> u128 {
     v / 10000 * k + v % 10000 * k / 10000
 }
 

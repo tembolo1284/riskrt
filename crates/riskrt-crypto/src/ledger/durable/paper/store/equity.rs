@@ -297,7 +297,13 @@ impl History {
         Ok(true)
     }
     fn calculate(&self, x: &Sample) -> Result<(Report, Vec<u8>)> {
-        let p = &self.p;
+        Self::evaluate(&self.p, self.last.as_ref().map(|(y, r)| (y, r)), x)
+    }
+    fn evaluate(
+        p: &Policy,
+        previous: Option<(&Sample, &Report)>,
+        x: &Sample,
+    ) -> Result<(Report, Vec<u8>)> {
         let Sample {
             w,
             q,
@@ -339,7 +345,7 @@ impl History {
             return Err(Bridge);
         }
         let mut high = p.opening;
-        if let Some((y, r)) = &self.last {
+        if let Some((y, r)) = previous {
             let old = &y.w;
             if r.number.checked_add(1) != Some(w.number)
                 || q.now <= y.q.now
@@ -380,7 +386,7 @@ impl History {
             return Err(Zero);
         }
         let report = Report {
-            ladder: ladder::step(self.last.as_ref().map(|(_, r)| r.ladder), q.now, equity),
+            ladder: ladder::step(previous.map(|(_, r)| r.ladder), q.now, equity),
             number: w.number,
             gross,
             exit_cost,
@@ -428,3 +434,5 @@ pub mod sizing;
 pub mod capacity;
 
 pub mod ladder;
+
+pub mod recovery;
