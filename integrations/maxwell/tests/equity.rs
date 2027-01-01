@@ -466,3 +466,6 @@ mod ladder_cases;
 
 #[path = "equity/recovery.rs"]
 mod recovery_cases;
+
+#[path = "equity/bracket.rs"]
+mod bracket_cases;

@@ -977,8 +977,14 @@ from historical equity and reviews BTC proposals.
 ### Phase 12.5 — Controlled paper recovery
 
 [Recovery](paper-recovery.md) records one-step trial decisions and replays
-them against independent evidence. Default tiers remain sticky. Independent
-order approval and linked execution remain open.
+them against independent evidence. Default tiers remain sticky.
+
+### Phase 12.6A — Joint BTC bracket review
+
+On 7166626 the [bracket review](paper-bracket.md) combines historical
+Maxwell depth, the risk ladder, and spot policy for one buy and two
+contingent sells. Durable decisions, Dirac intake, single-use approval
+and linked execution remain open.
 
 ### Phase 12: Options and volatility risk
 
