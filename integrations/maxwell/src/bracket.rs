@@ -21,12 +21,33 @@ impl Marks {
         checks: Checks<'_>,
         x: &Plan,
     ) -> Result<Report, Hold> {
-        let s = self.paper_equity(p, wallet, at).map_err(|_| Hold::Market)?;
-        let t = self
-            .mark(Asset::Btc, 0, at)
+        let o = self.bracket_observation(p, wallet, at, checks)?;
+        b.review_bracket(p, &o.sample, o.ask, checks, x)
+    }
+}
+
+use riskrt_crypto::ledger::durable::paper::equity::capacity::bracket::decisions::Observation;
+impl Marks {
+    /// Read both sides at the same historical instant, including on retry.
+    pub fn bracket_observation<'a>(
+        &mut self,
+        p: &PaperCoordinator,
+        w: Wallet,
+        t: Time,
+        checks: Checks<'a>,
+    ) -> Result<Observation<'a>, Hold> {
+        let sample = self.paper_equity(p, w, t).map_err(|_| Hold::Market)?;
+        let m = self
+            .mark(Asset::Btc, 0, t)
             .map_err(|_| Hold::Market)?
-            .ok_or(Hold::Market)?
-            .top;
-        b.review_bracket(p, &s, (t.ask / CENT, t.ask_size), checks, x)
+            .ok_or(Hold::Market)?;
+        Ok(Observation {
+            sample,
+            ask: (m.top.ask / CENT, m.top.ask_size),
+            mono: t.mono,
+            error: self.error,
+            age: m.book_age_ns,
+            checks,
+        })
     }
 }

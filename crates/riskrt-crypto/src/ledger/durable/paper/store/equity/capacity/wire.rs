@@ -4,7 +4,7 @@ macro_rules! put{
 ($v:ident,$($x:expr),+)=>{$($v.extend_from_slice(&($x).to_le_bytes());)+};
 }
 
-pub(super) fn files(h: &History, l: Limits, new: bool) -> Result<[Stream; 2]> {
+pub(super) fn header(h: &History, l: Limits) -> Result<Vec<u8>> {
     let s = &h.last.as_ref().ok_or(Fault::Anchor)?.0;
     let w = &s.w;
     let q = &s.q;
@@ -38,6 +38,10 @@ pub(super) fn files(h: &History, l: Limits, new: bool) -> Result<[Stream; 2]> {
         q.cents,
         q.size_e8
     );
+    Ok(b)
+}
+pub(super) fn files(h: &History, l: Limits, new: bool) -> Result<[Stream; 2]> {
+    let b = header(h, l)?;
     let [a, c] = &h.risk_files;
     Ok([
         Stream::open(a.clone(), b"R12CP001", &b, new, true)?,
@@ -45,7 +49,7 @@ pub(super) fn files(h: &History, l: Limits, new: bool) -> Result<[Stream; 2]> {
     ])
 }
 
-pub(super) fn encode(r: Row, s: State) -> Vec<u8> {
+pub(super) fn event(r: Row) -> Vec<u8> {
     use Event::*;
     let mut b = Vec::new();
     put!(b, r.sequence, r.order);
@@ -85,6 +89,10 @@ pub(super) fn encode(r: Row, s: State) -> Vec<u8> {
             put!(b, 5u8, after_fill, stop, target);
         }
     }
+    b
+}
+pub(super) fn encode(r: Row, s: State) -> Vec<u8> {
+    let mut b = event(r);
     let (p, o, c) = s.charges();
     put!(
         b,

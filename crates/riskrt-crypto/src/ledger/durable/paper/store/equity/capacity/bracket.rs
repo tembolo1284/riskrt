@@ -38,6 +38,7 @@ pub struct Plan {
     pub target: Sell,
 }
 /// Independent spot evidence and the desk's adverse stop adjustment.
+#[derive(Clone, Copy)]
 pub struct Checks<'a> {
     pub portfolio: &'a Evidence,
     pub slip_cents: u64,
@@ -229,3 +230,5 @@ impl Book<'_> {
         })
     }
 }
+
+pub mod decisions;

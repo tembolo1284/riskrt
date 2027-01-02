@@ -414,3 +414,6 @@ fn busy() {
     assert!(r.risk.reasons.contains(&Reason::ProtectionGap));
     println!("PASS bracket occupied and partially filled book blocked")
 }
+
+#[path = "bracket/decisions.rs"]
+mod decisions_cases;

@@ -983,8 +983,12 @@ them against independent evidence. Default tiers remain sticky.
 
 On 7166626 the [bracket review](paper-bracket.md) combines historical
 Maxwell depth, the risk ladder, and spot policy for one buy and two
-contingent sells. Durable decisions, Dirac intake, single-use approval
-and linked execution remain open.
+contingent sells.
+
+Phase 12.6B adds [durable decisions](paper-bracket.md) at one flat BTC
+anchor. Both fits and denials retain their IDs. Recovery rechecks both
+copies and the independent archive. Conflicts freeze the log. Single-use
+approval, atomic reservation, Dirac intake and linked execution remain open.
 
 ### Phase 12: Options and volatility risk
 

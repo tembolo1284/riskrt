@@ -29,6 +29,12 @@ const HALT: u8 = 6;
 #[derive(Default)]
 struct Writer(Vec<u8>);
 
+pub(super) fn policy_bytes(p: &Policy) -> Result<Vec<u8>> {
+    let mut w = Writer::default();
+    w.policy(p)?;
+    Ok(w.0)
+}
+
 impl Writer {
     fn u8(&mut self, value: u8) {
         self.0.push(value);

@@ -109,7 +109,7 @@ impl State {
 
 pub struct Book<'a> {
     h: &'a mut History,
-    scale: Scale,
+    limits: Limits,
     files: [Stream; 2],
     rows: Vec<Row>,
     state: State,
@@ -134,7 +134,7 @@ impl<'a> Book<'a> {
         let files = wire::files(h, limits, archive.is_none())?;
         let mut book = Self {
             h,
-            scale: limits.scale,
+            limits,
             files,
             rows: Vec::new(),
             state: State {
@@ -230,7 +230,7 @@ impl<'a> Book<'a> {
             let sample = &self.h.last.as_ref().ok_or(Fault::Anchor)?.0;
             let a = self
                 .h
-                .size_long(sample, x, self.scale)
+                .size_long(sample, x, self.limits.scale)
                 .map_err(Fault::Terms)?
                 .estimate;
             let (pending, open, _) = s.charges();
@@ -319,7 +319,7 @@ impl Book<'_> {
             x,
             Context {
                 cap: s.cap,
-                scale: self.scale,
+                scale: self.limits.scale,
                 charges: Charges {
                     pending,
                     open,

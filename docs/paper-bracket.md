@@ -80,6 +80,50 @@ One more costs USD 25.007324 and breaches the USD 25 trade budget.
 
 Repeat with --release. Expect eight matching PASS bracket lines and
 identical reports after rebuilding the stream and reopening the paper,
-equity and capacity journals. A later batch must persist acceptances
-and denials and bind actual Dirac and Pauli messages. The single flat
-cut does not prove entry after a drawdown or implement tier recovery.
+equity and capacity journals. Linux also runs eight decision tests.
+
+## Durable paper decisions (Phase 12.6B)
+
+Keep the coordinator, equity history and capacity book at the original
+cut. Use Marks::bracket_observation with the independent portfolio,
+wallet, both clocks and desk stress before each call. Rebuild it from
+the retained SPOT1 tape during recovery. The caller supplies trusted
+historical observations. A saved observation cannot establish freshness
+for a later trade.
+
+Create one decisions::Log per frozen book. Two private decisions.bin
+files sit beside capacity.bin in the primary and retained directories.
+The header binds the coordinator policy bytes, equity and quote anchor,
+ask depth and price, clock inputs, stress, limits and ordered capacity
+events. Each little-endian row binds the variable proposal fields and
+the recomputed fit, maximum, USD18 costs, remaining risk, expiry and
+reason codes. The two files have distinct versioned file identifiers.
+
+| Result from record | Action |
+|---|---|
+| Recorded(n, report) | Retain plan and report, including denials. Read report.fits(). |
+| Retry(n) | Identical validated plan. Use the existing row without writing. |
+| Conflict(n) | Retain the conflicting plan. Freeze the log for investigation. |
+| Review or Binding error | No row. Investigate inputs. |
+| Storage or Poisoned error | Stop, preserve both copies and reconcile before recovery. |
+
+The proposal and three leg IDs share one namespace within this log.
+A valid denial consumes its IDs too. For the worked case, retrying
+50000 returns the original row number. Requesting 45454 needs four new
+IDs. Reusing even one freezes the log, including after restart. Neither
+result grants a reservation or permission to trade. A log holds at most
+4096 rows. At capacity, new rows fail closed. IDs across independent
+logs and execution groups require separate enforcement.
+
+Keep an independent ordered archive of appended plans, including a
+terminal conflict, with the original inputs. Exclude retries and holds.
+Recover paper, equity and capacity first, then call Log::recover. It
+repeats the review and requires exact rows and EOF on both streams.
+A changed capacity history needs its own review. Never truncate, repair
+from the longer file, or create a replacement over missing evidence.
+The two appends are sequential. Interrupted writes can leave different
+copies. Detecting rollback of both requires an intact external archive.
+Replacing both journals and the archive with a consistent older set
+cannot be detected from those files alone.
+
+    cargo test --offline --locked --manifest-path integrations/maxwell/Cargo.toml --test equity bracket_cases::decisions_cases:: -- --nocapture --test-threads=1
