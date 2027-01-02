@@ -3,6 +3,8 @@
 //! Approval records describe local risk authorization state.
 //! They are not cryptographically authenticated execution permits.
 
+pub mod btc_quote;
+
 use crate::reservation::Reservation;
 use crate::{Assessment, SpotOrder};
 
